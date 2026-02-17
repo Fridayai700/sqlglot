@@ -5,6 +5,7 @@ import logging
 import re
 import typing as t
 from collections import defaultdict
+from typing import final
 
 from sqlglot import exp
 from sqlglot.errors import (
@@ -15,6 +16,7 @@ from sqlglot.errors import (
     highlight_sql,
     merge_errors,
 )
+from mypy_extensions import mypyc_attr
 from sqlglot.helper import apply_index_offset, ensure_list, seq_get
 from sqlglot.time import format_time
 from sqlglot.tokens import Token, Tokenizer, TokenType
@@ -33,6 +35,13 @@ OPTIONS_TYPE = t.Dict[str, t.Sequence[t.Union[t.Sequence[str], str]]]
 
 # Used to detect alphabetical characters and +/- in timestamp literals
 TIME_ZONE_RE: t.Pattern[str] = re.compile(r":.*?[a-zA-Z\+\-]")
+
+
+def _seq_get(seq: t.List[Token], index: int) -> t.Optional[Token]:
+    try:
+        return seq[index]
+    except IndexError:
+        return None
 
 
 def build_var_map(args: t.List) -> exp.StarMap | exp.VarMap:
@@ -262,17 +271,2677 @@ def build_array_remove(args: t.List, dialect: Dialect) -> exp.ArrayRemove:
     )
 
 
-class _Parser(type):
-    def __new__(cls, clsname, bases, attrs):
-        klass = super().__new__(cls, clsname, bases, attrs)
-
-        klass.SHOW_TRIE = new_trie(key.split(" ") for key in klass.SHOW_PARSERS)
-        klass.SET_TRIE = new_trie(key.split(" ") for key in klass.SET_PARSERS)
-
-        return klass
+def _build_array(args: t.List, dialect: Dialect) -> exp.Array:
+    return exp.Array(expressions=args)
 
 
-class Parser(metaclass=_Parser):
+def _build_array_agg(args: t.List, dialect: Dialect) -> exp.ArrayAgg:
+    return exp.ArrayAgg(
+        this=seq_get(args, 0), nulls_excluded=dialect.ARRAY_AGG_INCLUDES_NULLS is None or None
+    )
+
+
+def _build_count(args: t.List) -> exp.Count:
+    return exp.Count(this=seq_get(args, 0), expressions=args[1:], big_int=True)
+
+
+def _build_concat(args: t.List, dialect: Dialect) -> exp.Concat:
+    return exp.Concat(
+        expressions=args,
+        safe=not dialect.STRICT_STRING_CONCAT,
+        coalesce=dialect.CONCAT_COALESCE,
+    )
+
+
+def _build_concat_ws(args: t.List, dialect: Dialect) -> exp.ConcatWs:
+    return exp.ConcatWs(
+        expressions=args,
+        safe=not dialect.STRICT_STRING_CONCAT,
+        coalesce=dialect.CONCAT_COALESCE,
+    )
+
+
+def _build_date_to_date_str(args: t.List) -> exp.Cast:
+    return exp.Cast(
+        this=seq_get(args, 0),
+        to=exp.DataType(this=exp.DataType.Type.TEXT),
+    )
+
+
+def _build_generate_date_array(args: t.List) -> exp.GenerateDateArray:
+    return exp.GenerateDateArray(
+        start=seq_get(args, 0),
+        end=seq_get(args, 1),
+        step=seq_get(args, 2) or exp.Interval(this=exp.Literal.string(1), unit=exp.var("DAY")),
+    )
+
+
+def _build_generate_uuid(args: t.List, dialect: Dialect) -> exp.Uuid:
+    return exp.Uuid(is_string=dialect.UUID_IS_STRING_TYPE or None)
+
+
+def _build_glob(args: t.List) -> exp.Glob:
+    return exp.Glob(this=seq_get(args, 1), expression=seq_get(args, 0))
+
+
+def _build_greatest(args: t.List, dialect: Dialect) -> exp.Greatest:
+    return exp.Greatest(
+        this=seq_get(args, 0),
+        expressions=args[1:],
+        ignore_nulls=dialect.LEAST_GREATEST_IGNORES_NULLS,
+    )
+
+
+def _build_least(args: t.List, dialect: Dialect) -> exp.Least:
+    return exp.Least(
+        this=seq_get(args, 0),
+        expressions=args[1:],
+        ignore_nulls=dialect.LEAST_GREATEST_IGNORES_NULLS,
+    )
+
+
+def _build_json_keys(args: t.List, dialect: Dialect) -> exp.JSONKeys:
+    return exp.JSONKeys(this=seq_get(args, 0), expression=dialect.to_json_path(seq_get(args, 1)))
+
+
+def _build_log2(args: t.List) -> exp.Log:
+    return exp.Log(this=exp.Literal.number(2), expression=seq_get(args, 0))
+
+
+def _build_log10(args: t.List) -> exp.Log:
+    return exp.Log(this=exp.Literal.number(10), expression=seq_get(args, 0))
+
+
+def _build_lpad(args: t.List) -> exp.Pad:
+    return build_pad(args)
+
+
+def _build_leftpad(args: t.List) -> exp.Pad:
+    return build_pad(args)
+
+
+def _build_ltrim(args: t.List) -> exp.Trim:
+    return build_trim(args)
+
+
+def _build_rightpad(args: t.List) -> exp.Pad:
+    return build_pad(args, is_left=False)
+
+
+def _build_rpad(args: t.List) -> exp.Pad:
+    return build_pad(args, is_left=False)
+
+
+def _build_rtrim(args: t.List) -> exp.Trim:
+    return build_trim(args, is_left=False)
+
+
+def _build_scope_resolution(args: t.List) -> exp.ScopeResolution:
+    return (
+        exp.ScopeResolution(expression=seq_get(args, 0))
+        if len(args) != 2
+        else exp.ScopeResolution(this=seq_get(args, 0), expression=seq_get(args, 1))
+    )
+
+
+def _build_charindex(args: t.List) -> exp.StrPosition:
+    return build_locate_strposition(args)
+
+
+def _build_locate(args: t.List) -> exp.StrPosition:
+    return build_locate_strposition(args)
+
+
+def _build_time_to_time_str(args: t.List) -> exp.Cast:
+    return exp.Cast(
+        this=seq_get(args, 0),
+        to=exp.DataType(this=exp.DataType.Type.TEXT),
+    )
+
+
+def _build_ts_or_ds_to_date_str(args: t.List) -> exp.Substring:
+    return exp.Substring(
+        this=exp.Cast(
+            this=seq_get(args, 0),
+            to=exp.DataType(this=exp.DataType.Type.TEXT),
+        ),
+        start=exp.Literal.number(1),
+        length=exp.Literal.number(10),
+    )
+
+
+def _build_unnest(args: t.List) -> exp.Unnest:
+    return exp.Unnest(expressions=ensure_list(seq_get(args, 0)))
+
+
+def _build_uuid(args: t.List, dialect: Dialect) -> exp.Uuid:
+    return exp.Uuid(is_string=dialect.UUID_IS_STRING_TYPE or None)
+
+
+def _lambda_arrow(self, expressions):
+    return self.expression(
+        exp.Lambda,
+        this=self._replace_lambda(
+            self._parse_disjunction(),
+            expressions,
+        ),
+        expressions=expressions,
+    )
+
+
+def _lambda_farrow(self, expressions):
+    return self.expression(
+        exp.Kwarg,
+        this=exp.var(expressions[0].name),
+        expression=self._parse_disjunction(),
+    )
+
+
+def _colop_dotcolon(self, this, to):
+    return self.expression(exp.JSONCast, this=this, to=to)
+
+
+def _colop_dcolon(self, this, to):
+    return self.build_cast(strict=self.STRICT_CAST, this=this, to=to)
+
+
+def _colop_arrow(self, this, path):
+    return self.expression(
+        exp.JSONExtract,
+        this=this,
+        expression=self.dialect.to_json_path(path),
+        only_json_types=self.JSON_ARROWS_REQUIRE_JSON_TYPE,
+    )
+
+
+def _colop_darrow(self, this, path):
+    return self.expression(
+        exp.JSONExtractScalar,
+        this=this,
+        expression=self.dialect.to_json_path(path),
+        only_json_types=self.JSON_ARROWS_REQUIRE_JSON_TYPE,
+        scalar_only=self.dialect.JSON_EXTRACT_SCALAR_SCALAR_ONLY,
+    )
+
+
+def _colop_hash_arrow(self, this, path):
+    return self.expression(exp.JSONBExtract, this=this, expression=path)
+
+
+def _colop_dhash_arrow(self, this, path):
+    return self.expression(exp.JSONBExtractScalar, this=this, expression=path)
+
+
+def _colop_placeholder(self, this, key):
+    return self.expression(exp.JSONBContains, this=this, expression=key)
+
+
+def _expr_cluster(self):
+    return self._parse_sort(exp.Cluster, TokenType.CLUSTER_BY)
+
+
+def _expr_column(self):
+    return self._parse_column()
+
+
+def _expr_column_def(self):
+    return self._parse_column_def(self._parse_column())
+
+
+def _expr_condition(self):
+    return self._parse_disjunction()
+
+
+def _expr_data_type(self):
+    return self._parse_types(allow_identifiers=False, schema=True)
+
+
+def _expr_expression(self):
+    return self._parse_expression()
+
+
+def _expr_from(self):
+    return self._parse_from(joins=True)
+
+
+def _expr_grant_principal(self):
+    return self._parse_grant_principal()
+
+
+def _expr_grant_privilege(self):
+    return self._parse_grant_privilege()
+
+
+def _expr_group(self):
+    return self._parse_group()
+
+
+def _expr_having(self):
+    return self._parse_having()
+
+
+def _expr_hint(self):
+    return self._parse_hint_body()
+
+
+def _expr_identifier(self):
+    return self._parse_id_var()
+
+
+def _expr_join(self):
+    return self._parse_join()
+
+
+def _expr_lambda(self):
+    return self._parse_lambda()
+
+
+def _expr_lateral(self):
+    return self._parse_lateral()
+
+
+def _expr_limit(self):
+    return self._parse_limit()
+
+
+def _expr_offset(self):
+    return self._parse_offset()
+
+
+def _expr_order(self):
+    return self._parse_order()
+
+
+def _expr_ordered(self):
+    return self._parse_ordered()
+
+
+def _expr_properties(self):
+    return self._parse_properties()
+
+
+def _expr_partitioned_by_property(self):
+    return self._parse_partitioned_by()
+
+
+def _expr_qualify(self):
+    return self._parse_qualify()
+
+
+def _expr_returning(self):
+    return self._parse_returning()
+
+
+def _expr_select(self):
+    return self._parse_select()
+
+
+def _expr_sort(self):
+    return self._parse_sort(exp.Sort, TokenType.SORT_BY)
+
+
+def _expr_table(self):
+    return self._parse_table_parts()
+
+
+def _expr_table_alias(self):
+    return self._parse_table_alias()
+
+
+def _expr_tuple(self):
+    return self._parse_value(values=False)
+
+
+def _expr_whens(self):
+    return self._parse_when_matched()
+
+
+def _expr_where(self):
+    return self._parse_where()
+
+
+def _expr_window(self):
+    return self._parse_named_window()
+
+
+def _expr_with(self):
+    return self._parse_with()
+
+
+def _expr_join_type(self):
+    return self._parse_join_parts()
+
+
+def _stmt_alter(self):
+    return self._parse_alter()
+
+
+def _stmt_analyze(self):
+    return self._parse_analyze()
+
+
+def _stmt_begin(self):
+    return self._parse_transaction()
+
+
+def _stmt_cache(self):
+    return self._parse_cache()
+
+
+def _stmt_comment(self):
+    return self._parse_comment()
+
+
+def _stmt_commit(self):
+    return self._parse_commit_or_rollback()
+
+
+def _stmt_copy(self):
+    return self._parse_copy()
+
+
+def _stmt_create(self):
+    return self._parse_create()
+
+
+def _stmt_delete(self):
+    return self._parse_delete()
+
+
+def _stmt_describe(self):
+    return self._parse_describe()
+
+
+def _stmt_drop(self):
+    return self._parse_drop()
+
+
+def _stmt_grant(self):
+    return self._parse_grant()
+
+
+def _stmt_revoke(self):
+    return self._parse_revoke()
+
+
+def _stmt_insert(self):
+    return self._parse_insert()
+
+
+def _stmt_kill(self):
+    return self._parse_kill()
+
+
+def _stmt_load(self):
+    return self._parse_load()
+
+
+def _stmt_merge(self):
+    return self._parse_merge()
+
+
+def _stmt_pivot(self):
+    return self._parse_simplified_pivot()
+
+
+def _stmt_pragma(self):
+    return self.expression(exp.Pragma, this=self._parse_expression())
+
+
+def _stmt_refresh(self):
+    return self._parse_refresh()
+
+
+def _stmt_rollback(self):
+    return self._parse_commit_or_rollback()
+
+
+def _stmt_set(self):
+    return self._parse_set()
+
+
+def _stmt_truncate(self):
+    return self._parse_truncate_table()
+
+
+def _stmt_uncache(self):
+    return self._parse_uncache()
+
+
+def _stmt_unpivot(self):
+    return self._parse_simplified_pivot(is_unpivot=True)
+
+
+def _stmt_update(self):
+    return self._parse_update()
+
+
+def _stmt_use(self):
+    return self._parse_use()
+
+
+def _stmt_semicolon(self):
+    return exp.Semicolon()
+
+
+def _unary_plus(self):
+    return self._parse_unary()  # Unary + is handled as a no-op
+
+
+def _unary_not(self):
+    return self.expression(exp.Not, this=self._parse_equality())
+
+
+def _unary_tilde(self):
+    return self.expression(exp.BitwiseNot, this=self._parse_unary())
+
+
+def _unary_dash(self):
+    return self.expression(exp.Neg, this=self._parse_unary())
+
+
+def _unary_pipe_slash(self):
+    return self.expression(exp.Sqrt, this=self._parse_unary())
+
+
+def _unary_dpipe_slash(self):
+    return self.expression(exp.Cbrt, this=self._parse_unary())
+
+
+def _string_heredoc(self, token):
+    return self.expression(exp.RawString, token=token)
+
+
+def _string_national(self, token):
+    return self.expression(exp.National, token=token)
+
+
+def _string_raw(self, token):
+    return self.expression(exp.RawString, token=token)
+
+
+def _string_literal(self, token):
+    return self.expression(exp.Literal, token=token, is_string=True)
+
+
+def _string_unicode(self, token):
+    return self.expression(
+        exp.UnicodeString,
+        token=token,
+        escape=self._parse_string() if self._match_text_seq("UESCAPE") else None,
+    )
+
+
+def _numeric_bit_string(self, token):
+    return self.expression(exp.BitString, token=token)
+
+
+def _numeric_byte_string(self, token):
+    return self.expression(
+        exp.ByteString,
+        token=token,
+        is_bytes=self.dialect.BYTE_STRING_IS_BYTES_TYPE or None,
+    )
+
+
+def _numeric_hex_string(self, token):
+    return self.expression(
+        exp.HexString,
+        token=token,
+        is_integer=self.dialect.HEX_STRING_IS_INTEGER_TYPE or None,
+    )
+
+
+def _numeric_number(self, token):
+    return self.expression(exp.Literal, token=token, is_string=False)
+
+
+def _primary_introducer(self, token):
+    return self._parse_introducer(token)
+
+
+def _primary_null(self, _):
+    return self.expression(exp.Null)
+
+
+def _primary_true(self, _):
+    return self.expression(exp.Boolean, this=True)
+
+
+def _primary_false(self, _):
+    return self.expression(exp.Boolean, this=False)
+
+
+def _primary_session_parameter(self, _):
+    return self._parse_session_parameter()
+
+
+def _primary_star(self, _):
+    return self._parse_star_ops()
+
+
+def _placeholder_placeholder(self):
+    return self.expression(exp.Placeholder)
+
+
+def _placeholder_parameter(self):
+    return self._parse_parameter()
+
+
+def _placeholder_colon(self):
+    return (
+        self.expression(exp.Placeholder, this=self._prev.text)
+        if self._match_set(self.COLON_PLACEHOLDER_TOKENS)
+        else None
+    )
+
+
+def _range_between(self, this):
+    return self._parse_between(this)
+
+
+def _range_in(self, this):
+    return self._parse_in(this)
+
+
+def _range_is(self, this):
+    return self._parse_is(this)
+
+
+def _range_for(self, this):
+    return self._parse_comprehension(this)
+
+
+def _range_operator(self, this):
+    return self._parse_operator(this)
+
+
+def _pipe_aggregate(self, query):
+    return self._parse_pipe_syntax_aggregate(query)
+
+
+def _pipe_as(self, query):
+    return self._build_pipe_cte(query, [exp.Star()], self._parse_table_alias())
+
+
+def _pipe_extend(self, query):
+    return self._parse_pipe_syntax_extend(query)
+
+
+def _pipe_limit(self, query):
+    return self._parse_pipe_syntax_limit(query)
+
+
+def _pipe_order_by(self, query):
+    return query.order_by(self._parse_order(), append=False, copy=False)
+
+
+def _pipe_pivot(self, query):
+    return self._parse_pipe_syntax_pivot(query)
+
+
+def _pipe_select(self, query):
+    return self._parse_pipe_syntax_select(query)
+
+
+def _pipe_tablesample(self, query):
+    return self._parse_pipe_syntax_tablesample(query)
+
+
+def _pipe_unpivot(self, query):
+    return self._parse_pipe_syntax_pivot(query)
+
+
+def _pipe_where(self, query):
+    return query.where(self._parse_where(), copy=False)
+
+
+def _prop_allowed_values(self):
+    return self.expression(
+        exp.AllowedValuesProperty, expressions=self._parse_csv(self._parse_primary)
+    )
+
+
+def _prop_algorithm(self):
+    return self._parse_property_assignment(exp.AlgorithmProperty)
+
+
+def _prop_auto(self):
+    return self._parse_auto_property()
+
+
+def _prop_auto_increment(self):
+    return self._parse_property_assignment(exp.AutoIncrementProperty)
+
+
+def _prop_backup(self):
+    return self.expression(exp.BackupProperty, this=self._parse_var(any_token=True))
+
+
+def _prop_blockcompression(self):
+    return self._parse_blockcompression()
+
+
+def _prop_charset(self, **kwargs):
+    return self._parse_character_set(**kwargs)
+
+
+def _prop_checksum(self):
+    return self._parse_checksum()
+
+
+def _prop_cluster_by(self):
+    return self._parse_cluster()
+
+
+def _prop_clustered(self):
+    return self._parse_clustered_by()
+
+
+def _prop_collate(self, **kwargs):
+    return self._parse_property_assignment(exp.CollateProperty, **kwargs)
+
+
+def _prop_comment(self):
+    return self._parse_property_assignment(exp.SchemaCommentProperty)
+
+
+def _prop_contains(self):
+    return self._parse_contains_property()
+
+
+def _prop_copy(self):
+    return self._parse_copy_property()
+
+
+def _prop_datablocksize(self, **kwargs):
+    return self._parse_datablocksize(**kwargs)
+
+
+def _prop_data_deletion(self):
+    return self._parse_data_deletion_property()
+
+
+def _prop_definer(self):
+    return self._parse_definer()
+
+
+def _prop_deterministic(self):
+    return self.expression(exp.StabilityProperty, this=exp.Literal.string("IMMUTABLE"))
+
+
+def _prop_distributed(self):
+    return self._parse_distributed_property()
+
+
+def _prop_duplicate(self):
+    return self._parse_composite_key_property(exp.DuplicateKeyProperty)
+
+
+def _prop_dynamic(self):
+    return self.expression(exp.DynamicProperty)
+
+
+def _prop_distkey(self):
+    return self._parse_distkey()
+
+
+def _prop_diststyle(self):
+    return self._parse_property_assignment(exp.DistStyleProperty)
+
+
+def _prop_empty(self):
+    return self.expression(exp.EmptyProperty)
+
+
+def _prop_engine(self):
+    return self._parse_property_assignment(exp.EngineProperty)
+
+
+def _prop_environment(self):
+    return self.expression(
+        exp.EnviromentProperty, expressions=self._parse_wrapped_csv(self._parse_assignment)
+    )
+
+
+def _prop_execute(self):
+    return self._parse_property_assignment(exp.ExecuteAsProperty)
+
+
+def _prop_external(self):
+    return self.expression(exp.ExternalProperty)
+
+
+def _prop_fallback(self, **kwargs):
+    return self._parse_fallback(**kwargs)
+
+
+def _prop_format(self):
+    return self._parse_property_assignment(exp.FileFormatProperty)
+
+
+def _prop_freespace(self):
+    return self._parse_freespace()
+
+
+def _prop_global(self):
+    return self.expression(exp.GlobalProperty)
+
+
+def _prop_heap(self):
+    return self.expression(exp.HeapProperty)
+
+
+def _prop_iceberg(self):
+    return self.expression(exp.IcebergProperty)
+
+
+def _prop_immutable(self):
+    return self.expression(exp.StabilityProperty, this=exp.Literal.string("IMMUTABLE"))
+
+
+def _prop_inherits(self):
+    return self.expression(
+        exp.InheritsProperty, expressions=self._parse_wrapped_csv(self._parse_table)
+    )
+
+
+def _prop_input(self):
+    return self.expression(exp.InputModelProperty, this=self._parse_schema())
+
+
+def _prop_journal(self, **kwargs):
+    return self._parse_journal(**kwargs)
+
+
+def _prop_language(self):
+    return self._parse_property_assignment(exp.LanguageProperty)
+
+
+def _prop_layout(self):
+    return self._parse_dict_property(this="LAYOUT")
+
+
+def _prop_lifetime(self):
+    return self._parse_dict_range(this="LIFETIME")
+
+
+def _prop_like(self):
+    return self._parse_create_like()
+
+
+def _prop_location(self):
+    return self._parse_property_assignment(exp.LocationProperty)
+
+
+def _prop_lock(self):
+    return self._parse_locking()
+
+
+def _prop_log(self, **kwargs):
+    return self._parse_log(**kwargs)
+
+
+def _prop_materialized(self):
+    return self.expression(exp.MaterializedProperty)
+
+
+def _prop_mergeblockratio(self, **kwargs):
+    return self._parse_mergeblockratio(**kwargs)
+
+
+def _prop_modifies(self):
+    return self._parse_modifies_property()
+
+
+def _prop_multiset(self):
+    return self.expression(exp.SetProperty, multi=True)
+
+
+def _prop_no(self):
+    return self._parse_no_property()
+
+
+def _prop_on(self):
+    return self._parse_on_property()
+
+
+def _prop_order_by(self):
+    return self._parse_order(skip_order_token=True)
+
+
+def _prop_output(self):
+    return self.expression(exp.OutputModelProperty, this=self._parse_schema())
+
+
+def _prop_partition(self):
+    return self._parse_partitioned_of()
+
+
+def _prop_partitioned_by(self):
+    return self._parse_partitioned_by()
+
+
+def _prop_primary_key(self):
+    return self._parse_primary_key(in_props=True)
+
+
+def _prop_range(self):
+    return self._parse_dict_range(this="RANGE")
+
+
+def _prop_reads(self):
+    return self._parse_reads_property()
+
+
+def _prop_remote(self):
+    return self._parse_remote_with_connection()
+
+
+def _prop_returns(self):
+    return self._parse_returns()
+
+
+def _prop_strict(self):
+    return self.expression(exp.StrictProperty)
+
+
+def _prop_streaming(self):
+    return self.expression(exp.StreamingTableProperty)
+
+
+def _prop_row(self):
+    return self._parse_row()
+
+
+def _prop_row_format(self):
+    return self._parse_property_assignment(exp.RowFormatProperty)
+
+
+def _prop_sample(self):
+    return self.expression(
+        exp.SampleProperty, this=self._parse_bitwise() if self._match_text_seq("BY") else None
+    )
+
+
+def _prop_secure(self):
+    return self.expression(exp.SecureProperty)
+
+
+def _prop_security(self):
+    return self._parse_security()
+
+
+def _prop_set(self):
+    return self.expression(exp.SetProperty, multi=False)
+
+
+def _prop_settings(self):
+    return self._parse_settings_property()
+
+
+def _prop_sharing(self):
+    return self._parse_property_assignment(exp.SharingProperty)
+
+
+def _prop_sortkey(self):
+    return self._parse_sortkey()
+
+
+def _prop_source(self):
+    return self._parse_dict_property(this="SOURCE")
+
+
+def _prop_stable(self):
+    return self.expression(exp.StabilityProperty, this=exp.Literal.string("STABLE"))
+
+
+def _prop_stored(self):
+    return self._parse_stored()
+
+
+def _prop_system_versioning(self):
+    return self._parse_system_versioning_property()
+
+
+def _prop_tblproperties(self):
+    return self._parse_wrapped_properties()
+
+
+def _prop_temp(self):
+    return self.expression(exp.TemporaryProperty)
+
+
+def _prop_to(self):
+    return self._parse_to_table()
+
+
+def _prop_transient(self):
+    return self.expression(exp.TransientProperty)
+
+
+def _prop_transform(self):
+    return self.expression(
+        exp.TransformModelProperty, expressions=self._parse_wrapped_csv(self._parse_expression)
+    )
+
+
+def _prop_ttl(self):
+    return self._parse_ttl()
+
+
+def _prop_using(self):
+    return self._parse_property_assignment(exp.FileFormatProperty)
+
+
+def _prop_unlogged(self):
+    return self.expression(exp.UnloggedProperty)
+
+
+def _prop_volatile(self):
+    return self._parse_volatile_property()
+
+
+def _prop_with(self):
+    return self._parse_with_property()
+
+
+def _constraint_autoincrement(self):
+    return self._parse_auto_increment()
+
+
+def _constraint_casespecific(self):
+    return self.expression(exp.CaseSpecificColumnConstraint, not_=False)
+
+
+def _constraint_character_set(self):
+    return self.expression(exp.CharacterSetColumnConstraint, this=self._parse_var_or_string())
+
+
+def _constraint_check(self):
+    return self._parse_check_constraint()
+
+
+def _constraint_collate(self):
+    return self.expression(
+        exp.CollateColumnConstraint,
+        this=self._parse_identifier() or self._parse_column(),
+    )
+
+
+def _constraint_comment(self):
+    return self.expression(exp.CommentColumnConstraint, this=self._parse_string())
+
+
+def _constraint_compress(self):
+    return self._parse_compress()
+
+
+def _constraint_clustered(self):
+    return self.expression(
+        exp.ClusteredColumnConstraint, this=self._parse_wrapped_csv(self._parse_ordered)
+    )
+
+
+def _constraint_nonclustered(self):
+    return self.expression(
+        exp.NonClusteredColumnConstraint, this=self._parse_wrapped_csv(self._parse_ordered)
+    )
+
+
+def _constraint_default(self):
+    return self.expression(exp.DefaultColumnConstraint, this=self._parse_bitwise())
+
+
+def _constraint_encode(self):
+    return self.expression(exp.EncodeColumnConstraint, this=self._parse_var())
+
+
+def _constraint_ephemeral(self):
+    return self.expression(exp.EphemeralColumnConstraint, this=self._parse_bitwise())
+
+
+def _constraint_exclude(self):
+    return self.expression(exp.ExcludeColumnConstraint, this=self._parse_index_params())
+
+
+def _constraint_foreign_key(self):
+    return self._parse_foreign_key()
+
+
+def _constraint_format(self):
+    return self.expression(exp.DateFormatColumnConstraint, this=self._parse_var_or_string())
+
+
+def _constraint_generated(self):
+    return self._parse_generated_as_identity()
+
+
+def _constraint_identity(self):
+    return self._parse_auto_increment()
+
+
+def _constraint_inline(self):
+    return self._parse_inline()
+
+
+def _constraint_like(self):
+    return self._parse_create_like()
+
+
+def _constraint_not(self):
+    return self._parse_not_constraint()
+
+
+def _constraint_null(self):
+    return self.expression(exp.NotNullColumnConstraint, allow_null=True)
+
+
+def _constraint_on(self):
+    return (
+        self._match(TokenType.UPDATE)
+        and self.expression(exp.OnUpdateColumnConstraint, this=self._parse_function())
+    ) or self.expression(exp.OnProperty, this=self._parse_id_var())
+
+
+def _constraint_path(self):
+    return self.expression(exp.PathColumnConstraint, this=self._parse_string())
+
+
+def _constraint_period(self):
+    return self._parse_period_for_system_time()
+
+
+def _constraint_primary_key(self):
+    return self._parse_primary_key()
+
+
+def _constraint_references(self):
+    return self._parse_references(match=False)
+
+
+def _constraint_title(self):
+    return self.expression(exp.TitleColumnConstraint, this=self._parse_var_or_string())
+
+
+def _constraint_ttl(self):
+    return self.expression(exp.MergeTreeTTL, expressions=[self._parse_bitwise()])
+
+
+def _constraint_unique(self):
+    return self._parse_unique()
+
+
+def _constraint_uppercase(self):
+    return self.expression(exp.UppercaseColumnConstraint)
+
+
+def _constraint_with(self):
+    return self.expression(exp.Properties, expressions=self._parse_wrapped_properties())
+
+
+def _constraint_bucket(self):
+    return self._parse_partitioned_by_bucket_or_truncate()
+
+
+def _alter_add(self):
+    return self._parse_alter_table_add()
+
+
+def _alter_as(self):
+    return self._parse_select()
+
+
+def _alter_alter(self):
+    return self._parse_alter_table_alter()
+
+
+def _alter_cluster_by(self):
+    return self._parse_cluster(wrapped=True)
+
+
+def _alter_delete(self):
+    return self.expression(exp.Delete, where=self._parse_where())
+
+
+def _alter_drop(self):
+    return self._parse_alter_table_drop()
+
+
+def _alter_rename(self):
+    return self._parse_alter_table_rename()
+
+
+def _alter_set(self):
+    return self._parse_alter_table_set()
+
+
+def _alter_swap(self):
+    return self.expression(
+        exp.SwapTable, this=self._parse_table(schema=True) if self._match(TokenType.WITH) else None
+    )
+
+
+def _alter2_distkey(self):
+    return self._parse_alter_diststyle()
+
+
+def _alter2_sortkey(self):
+    return self._parse_alter_sortkey()
+
+
+def _alter2_compound(self):
+    return self._parse_alter_sortkey(compound=True)
+
+
+def _noparen_any(self):
+    return self.expression(exp.Any, this=self._parse_bitwise())
+
+
+def _noparen_case(self):
+    return self._parse_case()
+
+
+def _noparen_connect_by_root(self):
+    return self.expression(exp.ConnectByRoot, this=self._parse_column())
+
+
+def _noparen_if(self):
+    return self._parse_if()
+
+
+def _funcparser_argmax(self):
+    return self._parse_max_min_by(exp.ArgMax)
+
+
+def _funcparser_argmin(self):
+    return self._parse_max_min_by(exp.ArgMin)
+
+
+def _funcparser_cast(self):
+    return self._parse_cast(self.STRICT_CAST)
+
+
+def _funcparser_ceil(self):
+    return self._parse_ceil_floor(exp.Ceil)
+
+
+def _funcparser_convert(self):
+    return self._parse_convert(self.STRICT_CAST)
+
+
+def _funcparser_char(self):
+    return self._parse_char()
+
+
+def _funcparser_decode(self):
+    return self._parse_decode()
+
+
+def _funcparser_extract(self):
+    return self._parse_extract()
+
+
+def _funcparser_floor(self):
+    return self._parse_ceil_floor(exp.Floor)
+
+
+def _funcparser_gap_fill(self):
+    return self._parse_gap_fill()
+
+
+def _funcparser_initcap(self):
+    return self._parse_initcap()
+
+
+def _funcparser_json_object(self):
+    return self._parse_json_object()
+
+
+def _funcparser_json_objectagg(self):
+    return self._parse_json_object(agg=True)
+
+
+def _funcparser_json_table(self):
+    return self._parse_json_table()
+
+
+def _funcparser_match(self):
+    return self._parse_match_against()
+
+
+def _funcparser_normalize(self):
+    return self._parse_normalize()
+
+
+def _funcparser_openjson(self):
+    return self._parse_open_json()
+
+
+def _funcparser_overlay(self):
+    return self._parse_overlay()
+
+
+def _funcparser_position(self):
+    return self._parse_position()
+
+
+def _funcparser_safe_cast(self):
+    return self._parse_cast(False, safe=True)
+
+
+def _funcparser_string_agg(self):
+    return self._parse_string_agg()
+
+
+def _funcparser_substring(self):
+    return self._parse_substring()
+
+
+def _funcparser_trim(self):
+    return self._parse_trim()
+
+
+def _funcparser_try_cast(self):
+    return self._parse_cast(False, safe=True)
+
+
+def _funcparser_try_convert(self):
+    return self._parse_convert(False, safe=True)
+
+
+def _funcparser_xmlelement(self):
+    return self._parse_xml_element()
+
+
+def _funcparser_xmltable(self):
+    return self._parse_xml_table()
+
+
+def _qmod_match_recognize(self):
+    return ("match", self._parse_match_recognize())
+
+
+def _qmod_prewhere(self):
+    return ("prewhere", self._parse_prewhere())
+
+
+def _qmod_where(self):
+    return ("where", self._parse_where())
+
+
+def _qmod_group_by(self):
+    return ("group", self._parse_group())
+
+
+def _qmod_having(self):
+    return ("having", self._parse_having())
+
+
+def _qmod_qualify(self):
+    return ("qualify", self._parse_qualify())
+
+
+def _qmod_window(self):
+    return ("windows", self._parse_window_clause())
+
+
+def _qmod_order_by(self):
+    return ("order", self._parse_order())
+
+
+def _qmod_limit(self):
+    return ("limit", self._parse_limit())
+
+
+def _qmod_offset(self):
+    return ("offset", self._parse_offset())
+
+
+def _qmod_for(self):
+    return ("locks", self._parse_locks())
+
+
+def _qmod_table_sample(self):
+    return ("sample", self._parse_table_sample(as_modifier=True))
+
+
+def _qmod_cluster_by(self):
+    return ("cluster", self._parse_sort(exp.Cluster, TokenType.CLUSTER_BY))
+
+
+def _qmod_distribute_by(self):
+    return ("distribute", self._parse_sort(exp.Distribute, TokenType.DISTRIBUTE_BY))
+
+
+def _qmod_sort_by(self):
+    return ("sort", self._parse_sort(exp.Sort, TokenType.SORT_BY))
+
+
+def _qmod_connect_by(self):
+    return ("connect", self._parse_connect(skip_start_token=True))
+
+
+def _qmod_start_with(self):
+    return ("connect", self._parse_connect())
+
+
+def _set_global(self):
+    return self._parse_set_item_assignment("GLOBAL")
+
+
+def _set_local(self):
+    return self._parse_set_item_assignment("LOCAL")
+
+
+def _set_session(self):
+    return self._parse_set_item_assignment("SESSION")
+
+
+def _set_transaction(self):
+    return self._parse_set_transaction()
+
+
+def _typelit_json(self, this, _):
+    return self.expression(exp.ParseJSON, this=this)
+
+
+def _analyze_all(self):
+    return self._parse_analyze_columns()
+
+
+def _analyze_compute(self):
+    return self._parse_analyze_statistics()
+
+
+def _analyze_delete(self):
+    return self._parse_analyze_delete()
+
+
+def _analyze_drop(self):
+    return self._parse_analyze_histogram()
+
+
+def _analyze_estimate(self):
+    return self._parse_analyze_statistics()
+
+
+def _analyze_list(self):
+    return self._parse_analyze_list()
+
+
+def _analyze_predicate(self):
+    return self._parse_analyze_columns()
+
+
+def _analyze_update(self):
+    return self._parse_analyze_histogram()
+
+
+def _analyze_validate(self):
+    return self._parse_analyze_validate()
+
+
+def _noparen_prior(self):
+    return self.expression(exp.Prior, this=self._parse_bitwise())
+
+
+# Functions that accept a dialect parameter, tracked for mypyc compatibility
+# (compiled functions don't have __code__ for introspection)
+_DIALECT_AWARE_FUNCTIONS: t.Set[t.Callable] = {
+    build_logarithm,
+    build_hex,
+    build_array_append,
+    build_array_prepend,
+    build_array_concat,
+    build_array_remove,
+    _build_array,
+    _build_array_agg,
+    _build_concat,
+    _build_concat_ws,
+    _build_generate_uuid,
+    _build_greatest,
+    _build_least,
+    _build_json_keys,
+    _build_uuid,
+}
+
+
+_FUNCTIONS: t.Dict[str, t.Callable] = {
+    **{name: func.from_arg_list for name, func in exp.FUNCTION_BY_NAME.items()},
+    **dict.fromkeys(("COALESCE", "IFNULL", "NVL"), build_coalesce),
+    "ARRAY": _build_array,
+    "ARRAYAGG": _build_array_agg,
+    "ARRAY_AGG": _build_array_agg,
+    "ARRAY_APPEND": build_array_append,
+    "ARRAY_CAT": build_array_concat,
+    "ARRAY_CONCAT": build_array_concat,
+    "ARRAY_PREPEND": build_array_prepend,
+    "ARRAY_REMOVE": build_array_remove,
+    "COUNT": _build_count,
+    "CONCAT": _build_concat,
+    "CONCAT_WS": _build_concat_ws,
+    "CONVERT_TIMEZONE": build_convert_timezone,
+    "DATE_TO_DATE_STR": _build_date_to_date_str,
+    "GENERATE_DATE_ARRAY": _build_generate_date_array,
+    "GENERATE_UUID": _build_generate_uuid,
+    "GLOB": _build_glob,
+    "GREATEST": _build_greatest,
+    "LEAST": _build_least,
+    "HEX": build_hex,
+    "JSON_EXTRACT": build_extract_json_with_path(exp.JSONExtract),
+    "JSON_EXTRACT_SCALAR": build_extract_json_with_path(exp.JSONExtractScalar),
+    "JSON_EXTRACT_PATH_TEXT": build_extract_json_with_path(exp.JSONExtractScalar),
+    "JSON_KEYS": _build_json_keys,
+    "LIKE": build_like,
+    "LOG": build_logarithm,
+    "LOG2": _build_log2,
+    "LOG10": _build_log10,
+    "LOWER": build_lower,
+    "LPAD": _build_lpad,
+    "LEFTPAD": _build_leftpad,
+    "LTRIM": _build_ltrim,
+    "MOD": build_mod,
+    "RIGHTPAD": _build_rightpad,
+    "RPAD": _build_rpad,
+    "RTRIM": _build_rtrim,
+    "SCOPE_RESOLUTION": _build_scope_resolution,
+    "STRPOS": exp.StrPosition.from_arg_list,
+    "CHARINDEX": _build_charindex,
+    "INSTR": exp.StrPosition.from_arg_list,
+    "LOCATE": _build_locate,
+    "TIME_TO_TIME_STR": _build_time_to_time_str,
+    "TO_HEX": build_hex,
+    "TS_OR_DS_TO_DATE_STR": _build_ts_or_ds_to_date_str,
+    "UNNEST": _build_unnest,
+    "UPPER": build_upper,
+    "UUID": _build_uuid,
+    "VAR_MAP": build_var_map,
+}
+
+_NO_PAREN_FUNCTIONS = {
+    TokenType.CURRENT_DATE: exp.CurrentDate,
+    TokenType.CURRENT_DATETIME: exp.CurrentDate,
+    TokenType.CURRENT_TIME: exp.CurrentTime,
+    TokenType.CURRENT_TIMESTAMP: exp.CurrentTimestamp,
+    TokenType.CURRENT_USER: exp.CurrentUser,
+    TokenType.LOCALTIME: exp.Localtime,
+    TokenType.LOCALTIMESTAMP: exp.Localtimestamp,
+    TokenType.CURRENT_ROLE: exp.CurrentRole,
+}
+
+_STRUCT_TYPE_TOKENS = {
+    TokenType.FILE,
+    TokenType.NESTED,
+    TokenType.OBJECT,
+    TokenType.STRUCT,
+    TokenType.UNION,
+}
+
+_NESTED_TYPE_TOKENS = {
+    TokenType.ARRAY,
+    TokenType.LIST,
+    TokenType.LOWCARDINALITY,
+    TokenType.MAP,
+    TokenType.NULLABLE,
+    TokenType.RANGE,
+    *_STRUCT_TYPE_TOKENS,
+}
+
+_ENUM_TYPE_TOKENS = {
+    TokenType.DYNAMIC,
+    TokenType.ENUM,
+    TokenType.ENUM8,
+    TokenType.ENUM16,
+}
+
+_AGGREGATE_TYPE_TOKENS = {
+    TokenType.AGGREGATEFUNCTION,
+    TokenType.SIMPLEAGGREGATEFUNCTION,
+}
+
+_TYPE_TOKENS = {
+    TokenType.BIT,
+    TokenType.BOOLEAN,
+    TokenType.TINYINT,
+    TokenType.UTINYINT,
+    TokenType.SMALLINT,
+    TokenType.USMALLINT,
+    TokenType.INT,
+    TokenType.UINT,
+    TokenType.BIGINT,
+    TokenType.UBIGINT,
+    TokenType.BIGNUM,
+    TokenType.INT128,
+    TokenType.UINT128,
+    TokenType.INT256,
+    TokenType.UINT256,
+    TokenType.MEDIUMINT,
+    TokenType.UMEDIUMINT,
+    TokenType.FIXEDSTRING,
+    TokenType.FLOAT,
+    TokenType.DOUBLE,
+    TokenType.UDOUBLE,
+    TokenType.CHAR,
+    TokenType.NCHAR,
+    TokenType.VARCHAR,
+    TokenType.NVARCHAR,
+    TokenType.BPCHAR,
+    TokenType.TEXT,
+    TokenType.MEDIUMTEXT,
+    TokenType.LONGTEXT,
+    TokenType.BLOB,
+    TokenType.MEDIUMBLOB,
+    TokenType.LONGBLOB,
+    TokenType.BINARY,
+    TokenType.VARBINARY,
+    TokenType.JSON,
+    TokenType.JSONB,
+    TokenType.INTERVAL,
+    TokenType.TINYBLOB,
+    TokenType.TINYTEXT,
+    TokenType.TIME,
+    TokenType.TIMETZ,
+    TokenType.TIME_NS,
+    TokenType.TIMESTAMP,
+    TokenType.TIMESTAMP_S,
+    TokenType.TIMESTAMP_MS,
+    TokenType.TIMESTAMP_NS,
+    TokenType.TIMESTAMPTZ,
+    TokenType.TIMESTAMPLTZ,
+    TokenType.TIMESTAMPNTZ,
+    TokenType.DATETIME,
+    TokenType.DATETIME2,
+    TokenType.DATETIME64,
+    TokenType.SMALLDATETIME,
+    TokenType.DATE,
+    TokenType.DATE32,
+    TokenType.INT4RANGE,
+    TokenType.INT4MULTIRANGE,
+    TokenType.INT8RANGE,
+    TokenType.INT8MULTIRANGE,
+    TokenType.NUMRANGE,
+    TokenType.NUMMULTIRANGE,
+    TokenType.TSRANGE,
+    TokenType.TSMULTIRANGE,
+    TokenType.TSTZRANGE,
+    TokenType.TSTZMULTIRANGE,
+    TokenType.DATERANGE,
+    TokenType.DATEMULTIRANGE,
+    TokenType.DECIMAL,
+    TokenType.DECIMAL32,
+    TokenType.DECIMAL64,
+    TokenType.DECIMAL128,
+    TokenType.DECIMAL256,
+    TokenType.DECFLOAT,
+    TokenType.UDECIMAL,
+    TokenType.BIGDECIMAL,
+    TokenType.UUID,
+    TokenType.GEOGRAPHY,
+    TokenType.GEOGRAPHYPOINT,
+    TokenType.GEOMETRY,
+    TokenType.POINT,
+    TokenType.RING,
+    TokenType.LINESTRING,
+    TokenType.MULTILINESTRING,
+    TokenType.POLYGON,
+    TokenType.MULTIPOLYGON,
+    TokenType.HLLSKETCH,
+    TokenType.HSTORE,
+    TokenType.PSEUDO_TYPE,
+    TokenType.SUPER,
+    TokenType.SERIAL,
+    TokenType.SMALLSERIAL,
+    TokenType.BIGSERIAL,
+    TokenType.XML,
+    TokenType.YEAR,
+    TokenType.USERDEFINED,
+    TokenType.MONEY,
+    TokenType.SMALLMONEY,
+    TokenType.ROWVERSION,
+    TokenType.IMAGE,
+    TokenType.VARIANT,
+    TokenType.VECTOR,
+    TokenType.VOID,
+    TokenType.OBJECT,
+    TokenType.OBJECT_IDENTIFIER,
+    TokenType.INET,
+    TokenType.IPADDRESS,
+    TokenType.IPPREFIX,
+    TokenType.IPV4,
+    TokenType.IPV6,
+    TokenType.UNKNOWN,
+    TokenType.NOTHING,
+    TokenType.NULL,
+    TokenType.NAME,
+    TokenType.TDIGEST,
+    TokenType.DYNAMIC,
+    *_ENUM_TYPE_TOKENS,
+    *_NESTED_TYPE_TOKENS,
+    *_AGGREGATE_TYPE_TOKENS,
+}
+
+_SIGNED_TO_UNSIGNED_TYPE_TOKEN = {
+    TokenType.BIGINT: TokenType.UBIGINT,
+    TokenType.INT: TokenType.UINT,
+    TokenType.MEDIUMINT: TokenType.UMEDIUMINT,
+    TokenType.SMALLINT: TokenType.USMALLINT,
+    TokenType.TINYINT: TokenType.UTINYINT,
+    TokenType.DECIMAL: TokenType.UDECIMAL,
+    TokenType.DOUBLE: TokenType.UDOUBLE,
+}
+
+_SUBQUERY_PREDICATES = {
+    TokenType.ANY: exp.Any,
+    TokenType.ALL: exp.All,
+    TokenType.EXISTS: exp.Exists,
+    TokenType.SOME: exp.Any,
+}
+
+_RESERVED_TOKENS = {
+    *Tokenizer.SINGLE_TOKENS.values(),
+    TokenType.SELECT,
+} - {TokenType.IDENTIFIER}
+
+_DB_CREATABLES = {
+    TokenType.DATABASE,
+    TokenType.DICTIONARY,
+    TokenType.FILE_FORMAT,
+    TokenType.MODEL,
+    TokenType.NAMESPACE,
+    TokenType.SCHEMA,
+    TokenType.SEMANTIC_VIEW,
+    TokenType.SEQUENCE,
+    TokenType.SINK,
+    TokenType.SOURCE,
+    TokenType.STAGE,
+    TokenType.STORAGE_INTEGRATION,
+    TokenType.STREAMLIT,
+    TokenType.TABLE,
+    TokenType.TAG,
+    TokenType.VIEW,
+    TokenType.WAREHOUSE,
+}
+
+_CREATABLES = {
+    TokenType.COLUMN,
+    TokenType.CONSTRAINT,
+    TokenType.FOREIGN_KEY,
+    TokenType.FUNCTION,
+    TokenType.INDEX,
+    TokenType.PROCEDURE,
+    *_DB_CREATABLES,
+}
+
+_ALTERABLES = {
+    TokenType.INDEX,
+    TokenType.TABLE,
+    TokenType.VIEW,
+    TokenType.SESSION,
+}
+
+# Tokens that can represent identifiers
+
+_ID_VAR_TOKENS = {
+    TokenType.ALL,
+    TokenType.ANALYZE,
+    TokenType.ATTACH,
+    TokenType.VAR,
+    TokenType.ANTI,
+    TokenType.APPLY,
+    TokenType.ASC,
+    TokenType.ASOF,
+    TokenType.AUTO_INCREMENT,
+    TokenType.BEGIN,
+    TokenType.BPCHAR,
+    TokenType.CACHE,
+    TokenType.CASE,
+    TokenType.COLLATE,
+    TokenType.COMMAND,
+    TokenType.COMMENT,
+    TokenType.COMMIT,
+    TokenType.CONSTRAINT,
+    TokenType.COPY,
+    TokenType.CUBE,
+    TokenType.CURRENT_SCHEMA,
+    TokenType.DEFAULT,
+    TokenType.DELETE,
+    TokenType.DESC,
+    TokenType.DESCRIBE,
+    TokenType.DETACH,
+    TokenType.DICTIONARY,
+    TokenType.DIV,
+    TokenType.END,
+    TokenType.EXECUTE,
+    TokenType.EXPORT,
+    TokenType.ESCAPE,
+    TokenType.FALSE,
+    TokenType.FIRST,
+    TokenType.FILTER,
+    TokenType.FINAL,
+    TokenType.FORMAT,
+    TokenType.FULL,
+    TokenType.GET,
+    TokenType.IDENTIFIER,
+    TokenType.INOUT,
+    TokenType.IS,
+    TokenType.ISNULL,
+    TokenType.INTERVAL,
+    TokenType.KEEP,
+    TokenType.KILL,
+    TokenType.LEFT,
+    TokenType.LIMIT,
+    TokenType.LOAD,
+    TokenType.LOCK,
+    TokenType.MATCH,
+    TokenType.MERGE,
+    TokenType.NATURAL,
+    TokenType.NEXT,
+    TokenType.OFFSET,
+    TokenType.OPERATOR,
+    TokenType.ORDINALITY,
+    TokenType.OVER,
+    TokenType.OVERLAPS,
+    TokenType.OVERWRITE,
+    TokenType.PARTITION,
+    TokenType.PERCENT,
+    TokenType.PIVOT,
+    TokenType.PRAGMA,
+    TokenType.PUT,
+    TokenType.RANGE,
+    TokenType.RECURSIVE,
+    TokenType.REFERENCES,
+    TokenType.REFRESH,
+    TokenType.RENAME,
+    TokenType.REPLACE,
+    TokenType.RIGHT,
+    TokenType.ROLLUP,
+    TokenType.ROW,
+    TokenType.ROWS,
+    TokenType.SEMI,
+    TokenType.SET,
+    TokenType.SETTINGS,
+    TokenType.SHOW,
+    TokenType.TEMPORARY,
+    TokenType.TOP,
+    TokenType.TRUE,
+    TokenType.TRUNCATE,
+    TokenType.UNIQUE,
+    TokenType.UNNEST,
+    TokenType.UNPIVOT,
+    TokenType.UPDATE,
+    TokenType.USE,
+    TokenType.VOLATILE,
+    TokenType.WINDOW,
+    *_ALTERABLES,
+    *_CREATABLES,
+    *_SUBQUERY_PREDICATES,
+    *_TYPE_TOKENS,
+    *_NO_PAREN_FUNCTIONS,
+} - {TokenType.UNION}
+
+_TABLE_ALIAS_TOKENS = _ID_VAR_TOKENS - {
+    TokenType.ANTI,
+    TokenType.ASOF,
+    TokenType.FULL,
+    TokenType.LEFT,
+    TokenType.LOCK,
+    TokenType.NATURAL,
+    TokenType.RIGHT,
+    TokenType.SEMI,
+    TokenType.WINDOW,
+}
+
+_ALIAS_TOKENS = _ID_VAR_TOKENS
+
+_COLON_PLACEHOLDER_TOKENS = _ID_VAR_TOKENS
+
+_ARRAY_CONSTRUCTORS = {
+    "ARRAY": exp.Array,
+    "LIST": exp.List,
+}
+
+_COMMENT_TABLE_ALIAS_TOKENS = _TABLE_ALIAS_TOKENS - {TokenType.IS}
+
+_UPDATE_ALIAS_TOKENS = _TABLE_ALIAS_TOKENS - {TokenType.SET}
+
+_TRIM_TYPES = {"LEADING", "TRAILING", "BOTH"}
+
+_FUNC_TOKENS = {
+    TokenType.COLLATE,
+    TokenType.COMMAND,
+    TokenType.CURRENT_DATE,
+    TokenType.CURRENT_DATETIME,
+    TokenType.CURRENT_SCHEMA,
+    TokenType.CURRENT_TIMESTAMP,
+    TokenType.CURRENT_TIME,
+    TokenType.CURRENT_USER,
+    TokenType.CURRENT_CATALOG,
+    TokenType.FILTER,
+    TokenType.FIRST,
+    TokenType.FORMAT,
+    TokenType.GET,
+    TokenType.GLOB,
+    TokenType.IDENTIFIER,
+    TokenType.INDEX,
+    TokenType.ISNULL,
+    TokenType.ILIKE,
+    TokenType.INSERT,
+    TokenType.LIKE,
+    TokenType.LOCALTIME,
+    TokenType.LOCALTIMESTAMP,
+    TokenType.MERGE,
+    TokenType.NEXT,
+    TokenType.OFFSET,
+    TokenType.PRIMARY_KEY,
+    TokenType.RANGE,
+    TokenType.REPLACE,
+    TokenType.RLIKE,
+    TokenType.ROW,
+    TokenType.SESSION_USER,
+    TokenType.UNNEST,
+    TokenType.VAR,
+    TokenType.LEFT,
+    TokenType.RIGHT,
+    TokenType.SEQUENCE,
+    TokenType.DATE,
+    TokenType.DATETIME,
+    TokenType.TABLE,
+    TokenType.TIMESTAMP,
+    TokenType.TIMESTAMPTZ,
+    TokenType.TRUNCATE,
+    TokenType.UTC_DATE,
+    TokenType.UTC_TIME,
+    TokenType.UTC_TIMESTAMP,
+    TokenType.WINDOW,
+    TokenType.XOR,
+    *_TYPE_TOKENS,
+    *_SUBQUERY_PREDICATES,
+}
+
+_CONJUNCTION: t.Dict[TokenType, t.Type[exp.Expression]] = {
+    TokenType.AND: exp.And,
+}
+
+_ASSIGNMENT: t.Dict[TokenType, t.Type[exp.Expression]] = {
+    TokenType.COLON_EQ: exp.PropertyEQ,
+}
+
+_DISJUNCTION: t.Dict[TokenType, t.Type[exp.Expression]] = {
+    TokenType.OR: exp.Or,
+}
+
+_EQUALITY = {
+    TokenType.EQ: exp.EQ,
+    TokenType.NEQ: exp.NEQ,
+    TokenType.NULLSAFE_EQ: exp.NullSafeEQ,
+}
+
+_COMPARISON = {
+    TokenType.GT: exp.GT,
+    TokenType.GTE: exp.GTE,
+    TokenType.LT: exp.LT,
+    TokenType.LTE: exp.LTE,
+}
+
+_BITWISE = {
+    TokenType.AMP: exp.BitwiseAnd,
+    TokenType.CARET: exp.BitwiseXor,
+    TokenType.PIPE: exp.BitwiseOr,
+}
+
+_TERM = {
+    TokenType.DASH: exp.Sub,
+    TokenType.PLUS: exp.Add,
+    TokenType.MOD: exp.Mod,
+    TokenType.COLLATE: exp.Collate,
+}
+
+_FACTOR = {
+    TokenType.DIV: exp.IntDiv,
+    TokenType.LR_ARROW: exp.Distance,
+    TokenType.SLASH: exp.Div,
+    TokenType.STAR: exp.Mul,
+}
+
+_EXPONENT: t.Dict[TokenType, t.Type[exp.Expression]] = {}
+
+_TIMES = {
+    TokenType.TIME,
+    TokenType.TIMETZ,
+}
+
+_TIMESTAMPS = {
+    TokenType.TIMESTAMP,
+    TokenType.TIMESTAMPNTZ,
+    TokenType.TIMESTAMPTZ,
+    TokenType.TIMESTAMPLTZ,
+    *_TIMES,
+}
+
+_SET_OPERATIONS = {
+    TokenType.UNION,
+    TokenType.INTERSECT,
+    TokenType.EXCEPT,
+}
+
+_JOIN_METHODS = {
+    TokenType.ASOF,
+    TokenType.NATURAL,
+    TokenType.POSITIONAL,
+}
+
+_JOIN_SIDES = {
+    TokenType.LEFT,
+    TokenType.RIGHT,
+    TokenType.FULL,
+}
+
+_JOIN_KINDS = {
+    TokenType.ANTI,
+    TokenType.CROSS,
+    TokenType.INNER,
+    TokenType.OUTER,
+    TokenType.SEMI,
+    TokenType.STRAIGHT_JOIN,
+}
+
+_JOIN_HINTS: t.Set[str] = set()
+
+_LAMBDAS = {
+    TokenType.ARROW: _lambda_arrow,
+    TokenType.FARROW: _lambda_farrow,
+}
+
+_COLUMN_OPERATORS = {
+    TokenType.DOT: None,
+    TokenType.DOTCOLON: _colop_dotcolon,
+    TokenType.DCOLON: _colop_dcolon,
+    TokenType.ARROW: _colop_arrow,
+    TokenType.DARROW: _colop_darrow,
+    TokenType.HASH_ARROW: _colop_hash_arrow,
+    TokenType.DHASH_ARROW: _colop_dhash_arrow,
+    TokenType.PLACEHOLDER: _colop_placeholder,
+}
+
+_CAST_COLUMN_OPERATORS = {
+    TokenType.DOTCOLON,
+    TokenType.DCOLON,
+}
+
+_EXPRESSION_PARSERS = {
+    exp.Cluster: _expr_cluster,
+    exp.Column: _expr_column,
+    exp.ColumnDef: _expr_column_def,
+    exp.Condition: _expr_condition,
+    exp.DataType: _expr_data_type,
+    exp.Expression: _expr_expression,
+    exp.From: _expr_from,
+    exp.GrantPrincipal: _expr_grant_principal,
+    exp.GrantPrivilege: _expr_grant_privilege,
+    exp.Group: _expr_group,
+    exp.Having: _expr_having,
+    exp.Hint: _expr_hint,
+    exp.Identifier: _expr_identifier,
+    exp.Join: _expr_join,
+    exp.Lambda: _expr_lambda,
+    exp.Lateral: _expr_lateral,
+    exp.Limit: _expr_limit,
+    exp.Offset: _expr_offset,
+    exp.Order: _expr_order,
+    exp.Ordered: _expr_ordered,
+    exp.Properties: _expr_properties,
+    exp.PartitionedByProperty: _expr_partitioned_by_property,
+    exp.Qualify: _expr_qualify,
+    exp.Returning: _expr_returning,
+    exp.Select: _expr_select,
+    exp.Sort: _expr_sort,
+    exp.Table: _expr_table,
+    exp.TableAlias: _expr_table_alias,
+    exp.Tuple: _expr_tuple,
+    exp.Whens: _expr_whens,
+    exp.Where: _expr_where,
+    exp.Window: _expr_window,
+    exp.With: _expr_with,
+    "JOIN_TYPE": _expr_join_type,
+}
+
+_STATEMENT_PARSERS = {
+    TokenType.ALTER: _stmt_alter,
+    TokenType.ANALYZE: _stmt_analyze,
+    TokenType.BEGIN: _stmt_begin,
+    TokenType.CACHE: _stmt_cache,
+    TokenType.COMMENT: _stmt_comment,
+    TokenType.COMMIT: _stmt_commit,
+    TokenType.COPY: _stmt_copy,
+    TokenType.CREATE: _stmt_create,
+    TokenType.DELETE: _stmt_delete,
+    TokenType.DESC: _stmt_describe,
+    TokenType.DESCRIBE: _stmt_describe,
+    TokenType.DROP: _stmt_drop,
+    TokenType.GRANT: _stmt_grant,
+    TokenType.REVOKE: _stmt_revoke,
+    TokenType.INSERT: _stmt_insert,
+    TokenType.KILL: _stmt_kill,
+    TokenType.LOAD: _stmt_load,
+    TokenType.MERGE: _stmt_merge,
+    TokenType.PIVOT: _stmt_pivot,
+    TokenType.PRAGMA: _stmt_pragma,
+    TokenType.REFRESH: _stmt_refresh,
+    TokenType.ROLLBACK: _stmt_rollback,
+    TokenType.SET: _stmt_set,
+    TokenType.TRUNCATE: _stmt_truncate,
+    TokenType.UNCACHE: _stmt_uncache,
+    TokenType.UNPIVOT: _stmt_unpivot,
+    TokenType.UPDATE: _stmt_update,
+    TokenType.USE: _stmt_use,
+    TokenType.SEMICOLON: _stmt_semicolon,
+}
+
+_UNARY_PARSERS = {
+    TokenType.PLUS: _unary_plus,
+    TokenType.NOT: _unary_not,
+    TokenType.TILDE: _unary_tilde,
+    TokenType.DASH: _unary_dash,
+    TokenType.PIPE_SLASH: _unary_pipe_slash,
+    TokenType.DPIPE_SLASH: _unary_dpipe_slash,
+}
+
+_STRING_PARSERS = {
+    TokenType.HEREDOC_STRING: _string_heredoc,
+    TokenType.NATIONAL_STRING: _string_national,
+    TokenType.RAW_STRING: _string_raw,
+    TokenType.STRING: _string_literal,
+    TokenType.UNICODE_STRING: _string_unicode,
+}
+
+_NUMERIC_PARSERS = {
+    TokenType.BIT_STRING: _numeric_bit_string,
+    TokenType.BYTE_STRING: _numeric_byte_string,
+    TokenType.HEX_STRING: _numeric_hex_string,
+    TokenType.NUMBER: _numeric_number,
+}
+
+_PRIMARY_PARSERS = {
+    **_STRING_PARSERS,
+    **_NUMERIC_PARSERS,
+    TokenType.INTRODUCER: _primary_introducer,
+    TokenType.NULL: _primary_null,
+    TokenType.TRUE: _primary_true,
+    TokenType.FALSE: _primary_false,
+    TokenType.SESSION_PARAMETER: _primary_session_parameter,
+    TokenType.STAR: _primary_star,
+}
+
+_PLACEHOLDER_PARSERS = {
+    TokenType.PLACEHOLDER: _placeholder_placeholder,
+    TokenType.PARAMETER: _placeholder_parameter,
+    TokenType.COLON: _placeholder_colon,
+}
+
+_RANGE_PARSERS = {
+    TokenType.AT_GT: binary_range_parser(exp.ArrayContainsAll),
+    TokenType.BETWEEN: _range_between,
+    TokenType.GLOB: binary_range_parser(exp.Glob),
+    TokenType.ILIKE: binary_range_parser(exp.ILike),
+    TokenType.IN: _range_in,
+    TokenType.IRLIKE: binary_range_parser(exp.RegexpILike),
+    TokenType.IS: _range_is,
+    TokenType.LIKE: binary_range_parser(exp.Like),
+    TokenType.LT_AT: binary_range_parser(exp.ArrayContainsAll, reverse_args=True),
+    TokenType.OVERLAPS: binary_range_parser(exp.Overlaps),
+    TokenType.RLIKE: binary_range_parser(exp.RegexpLike),
+    TokenType.SIMILAR_TO: binary_range_parser(exp.SimilarTo),
+    TokenType.FOR: _range_for,
+    TokenType.QMARK_AMP: binary_range_parser(exp.JSONBContainsAllTopKeys),
+    TokenType.QMARK_PIPE: binary_range_parser(exp.JSONBContainsAnyTopKeys),
+    TokenType.HASH_DASH: binary_range_parser(exp.JSONBDeleteAtPath),
+    TokenType.ADJACENT: binary_range_parser(exp.Adjacent),
+    TokenType.OPERATOR: _range_operator,
+    TokenType.AMP_LT: binary_range_parser(exp.ExtendsLeft),
+    TokenType.AMP_GT: binary_range_parser(exp.ExtendsRight),
+}
+
+_PIPE_SYNTAX_TRANSFORM_PARSERS = {
+    "AGGREGATE": _pipe_aggregate,
+    "AS": _pipe_as,
+    "EXTEND": _pipe_extend,
+    "LIMIT": _pipe_limit,
+    "ORDER BY": _pipe_order_by,
+    "PIVOT": _pipe_pivot,
+    "SELECT": _pipe_select,
+    "TABLESAMPLE": _pipe_tablesample,
+    "UNPIVOT": _pipe_unpivot,
+    "WHERE": _pipe_where,
+}
+
+_PROPERTY_PARSERS: t.Dict[str, t.Callable] = {
+    "ALLOWED_VALUES": _prop_allowed_values,
+    "ALGORITHM": _prop_algorithm,
+    "AUTO": _prop_auto,
+    "AUTO_INCREMENT": _prop_auto_increment,
+    "BACKUP": _prop_backup,
+    "BLOCKCOMPRESSION": _prop_blockcompression,
+    "CHARSET": _prop_charset,
+    "CHARACTER SET": _prop_charset,
+    "CHECKSUM": _prop_checksum,
+    "CLUSTER BY": _prop_cluster_by,
+    "CLUSTERED": _prop_clustered,
+    "COLLATE": _prop_collate,
+    "COMMENT": _prop_comment,
+    "CONTAINS": _prop_contains,
+    "COPY": _prop_copy,
+    "DATABLOCKSIZE": _prop_datablocksize,
+    "DATA_DELETION": _prop_data_deletion,
+    "DEFINER": _prop_definer,
+    "DETERMINISTIC": _prop_deterministic,
+    "DISTRIBUTED": _prop_distributed,
+    "DUPLICATE": _prop_duplicate,
+    "DYNAMIC": _prop_dynamic,
+    "DISTKEY": _prop_distkey,
+    "DISTSTYLE": _prop_diststyle,
+    "EMPTY": _prop_empty,
+    "ENGINE": _prop_engine,
+    "ENVIRONMENT": _prop_environment,
+    "EXECUTE": _prop_execute,
+    "EXTERNAL": _prop_external,
+    "FALLBACK": _prop_fallback,
+    "FORMAT": _prop_format,
+    "FREESPACE": _prop_freespace,
+    "GLOBAL": _prop_global,
+    "HEAP": _prop_heap,
+    "ICEBERG": _prop_iceberg,
+    "IMMUTABLE": _prop_immutable,
+    "INHERITS": _prop_inherits,
+    "INPUT": _prop_input,
+    "JOURNAL": _prop_journal,
+    "LANGUAGE": _prop_language,
+    "LAYOUT": _prop_layout,
+    "LIFETIME": _prop_lifetime,
+    "LIKE": _prop_like,
+    "LOCATION": _prop_location,
+    "LOCK": _prop_lock,
+    "LOCKING": _prop_lock,
+    "LOG": _prop_log,
+    "MATERIALIZED": _prop_materialized,
+    "MERGEBLOCKRATIO": _prop_mergeblockratio,
+    "MODIFIES": _prop_modifies,
+    "MULTISET": _prop_multiset,
+    "NO": _prop_no,
+    "ON": _prop_on,
+    "ORDER BY": _prop_order_by,
+    "OUTPUT": _prop_output,
+    "PARTITION": _prop_partition,
+    "PARTITION BY": _prop_partitioned_by,
+    "PARTITIONED BY": _prop_partitioned_by,
+    "PARTITIONED_BY": _prop_partitioned_by,
+    "PRIMARY KEY": _prop_primary_key,
+    "RANGE": _prop_range,
+    "READS": _prop_reads,
+    "REMOTE": _prop_remote,
+    "RETURNS": _prop_returns,
+    "STRICT": _prop_strict,
+    "STREAMING": _prop_streaming,
+    "ROW": _prop_row,
+    "ROW_FORMAT": _prop_row_format,
+    "SAMPLE": _prop_sample,
+    "SECURE": _prop_secure,
+    "SECURITY": _prop_security,
+    "SET": _prop_set,
+    "SETTINGS": _prop_settings,
+    "SHARING": _prop_sharing,
+    "SORTKEY": _prop_sortkey,
+    "SOURCE": _prop_source,
+    "STABLE": _prop_stable,
+    "STORED": _prop_stored,
+    "SYSTEM_VERSIONING": _prop_system_versioning,
+    "TBLPROPERTIES": _prop_tblproperties,
+    "TEMP": _prop_temp,
+    "TEMPORARY": _prop_temp,
+    "TO": _prop_to,
+    "TRANSIENT": _prop_transient,
+    "TRANSFORM": _prop_transform,
+    "TTL": _prop_ttl,
+    "USING": _prop_using,
+    "UNLOGGED": _prop_unlogged,
+    "VOLATILE": _prop_volatile,
+    "WITH": _prop_with,
+}
+
+_CONSTRAINT_PARSERS = {
+    "AUTOINCREMENT": _constraint_autoincrement,
+    "AUTO_INCREMENT": _constraint_autoincrement,
+    "CASESPECIFIC": _constraint_casespecific,
+    "CHARACTER SET": _constraint_character_set,
+    "CHECK": _constraint_check,
+    "COLLATE": _constraint_collate,
+    "COMMENT": _constraint_comment,
+    "COMPRESS": _constraint_compress,
+    "CLUSTERED": _constraint_clustered,
+    "NONCLUSTERED": _constraint_nonclustered,
+    "DEFAULT": _constraint_default,
+    "ENCODE": _constraint_encode,
+    "EPHEMERAL": _constraint_ephemeral,
+    "EXCLUDE": _constraint_exclude,
+    "FOREIGN KEY": _constraint_foreign_key,
+    "FORMAT": _constraint_format,
+    "GENERATED": _constraint_generated,
+    "IDENTITY": _constraint_identity,
+    "INLINE": _constraint_inline,
+    "LIKE": _constraint_like,
+    "NOT": _constraint_not,
+    "NULL": _constraint_null,
+    "ON": _constraint_on,
+    "PATH": _constraint_path,
+    "PERIOD": _constraint_period,
+    "PRIMARY KEY": _constraint_primary_key,
+    "REFERENCES": _constraint_references,
+    "TITLE": _constraint_title,
+    "TTL": _constraint_ttl,
+    "UNIQUE": _constraint_unique,
+    "UPPERCASE": _constraint_uppercase,
+    "WITH": _constraint_with,
+    "BUCKET": _constraint_bucket,
+    "TRUNCATE": _constraint_bucket,
+}
+
+_ALTER_PARSERS = {
+    "ADD": _alter_add,
+    "AS": _alter_as,
+    "ALTER": _alter_alter,
+    "CLUSTER BY": _alter_cluster_by,
+    "DELETE": _alter_delete,
+    "DROP": _alter_drop,
+    "RENAME": _alter_rename,
+    "SET": _alter_set,
+    "SWAP": _alter_swap,
+}
+
+_ALTER_ALTER_PARSERS = {
+    "DISTKEY": _alter2_distkey,
+    "DISTSTYLE": _alter2_distkey,
+    "SORTKEY": _alter2_sortkey,
+    "COMPOUND": _alter2_compound,
+}
+
+_SCHEMA_UNNAMED_CONSTRAINTS = {
+    "CHECK",
+    "EXCLUDE",
+    "FOREIGN KEY",
+    "LIKE",
+    "PERIOD",
+    "PRIMARY KEY",
+    "UNIQUE",
+    "BUCKET",
+    "TRUNCATE",
+}
+
+_NO_PAREN_FUNCTION_PARSERS = {
+    "ANY": _noparen_any,
+    "CASE": _noparen_case,
+    "CONNECT_BY_ROOT": _noparen_connect_by_root,
+    "IF": _noparen_if,
+}
+
+_INVALID_FUNC_NAME_TOKENS = {
+    TokenType.IDENTIFIER,
+    TokenType.STRING,
+}
+
+_FUNCTIONS_WITH_ALIASED_ARGS = {"STRUCT"}
+
+_KEY_VALUE_DEFINITIONS = (exp.Alias, exp.EQ, exp.PropertyEQ, exp.Slice)
+
+_FUNCTION_PARSERS = {
+    **dict.fromkeys(exp.ArgMax.sql_names(), _funcparser_argmax),
+    **dict.fromkeys(exp.ArgMin.sql_names(), _funcparser_argmin),
+    "CAST": _funcparser_cast,
+    "CEIL": _funcparser_ceil,
+    "CONVERT": _funcparser_convert,
+    "CHAR": _funcparser_char,
+    "CHR": _funcparser_char,
+    "DECODE": _funcparser_decode,
+    "EXTRACT": _funcparser_extract,
+    "FLOOR": _funcparser_floor,
+    "GAP_FILL": _funcparser_gap_fill,
+    "INITCAP": _funcparser_initcap,
+    "JSON_OBJECT": _funcparser_json_object,
+    "JSON_OBJECTAGG": _funcparser_json_objectagg,
+    "JSON_TABLE": _funcparser_json_table,
+    "MATCH": _funcparser_match,
+    "NORMALIZE": _funcparser_normalize,
+    "OPENJSON": _funcparser_openjson,
+    "OVERLAY": _funcparser_overlay,
+    "POSITION": _funcparser_position,
+    "SAFE_CAST": _funcparser_safe_cast,
+    "STRING_AGG": _funcparser_string_agg,
+    "SUBSTRING": _funcparser_substring,
+    "TRIM": _funcparser_trim,
+    "TRY_CAST": _funcparser_try_cast,
+    "TRY_CONVERT": _funcparser_try_convert,
+    "XMLELEMENT": _funcparser_xmlelement,
+    "XMLTABLE": _funcparser_xmltable,
+}
+
+_QUERY_MODIFIER_PARSERS = {
+    TokenType.MATCH_RECOGNIZE: _qmod_match_recognize,
+    TokenType.PREWHERE: _qmod_prewhere,
+    TokenType.WHERE: _qmod_where,
+    TokenType.GROUP_BY: _qmod_group_by,
+    TokenType.HAVING: _qmod_having,
+    TokenType.QUALIFY: _qmod_qualify,
+    TokenType.WINDOW: _qmod_window,
+    TokenType.ORDER_BY: _qmod_order_by,
+    TokenType.LIMIT: _qmod_limit,
+    TokenType.FETCH: _qmod_limit,
+    TokenType.OFFSET: _qmod_offset,
+    TokenType.FOR: _qmod_for,
+    TokenType.LOCK: _qmod_for,
+    TokenType.TABLE_SAMPLE: _qmod_table_sample,
+    TokenType.USING: _qmod_table_sample,
+    TokenType.CLUSTER_BY: _qmod_cluster_by,
+    TokenType.DISTRIBUTE_BY: _qmod_distribute_by,
+    TokenType.SORT_BY: _qmod_sort_by,
+    TokenType.CONNECT_BY: _qmod_connect_by,
+    TokenType.START_WITH: _qmod_start_with,
+}
+
+_QUERY_MODIFIER_TOKENS = set(_QUERY_MODIFIER_PARSERS)
+
+_TYPE_LITERAL_PARSERS = {
+    exp.DataType.Type.JSON: _typelit_json,
+}
+
+_TYPE_CONVERTERS: t.Dict[exp.DataType.Type, t.Callable[[exp.DataType], exp.DataType]] = {}
+
+_DDL_SELECT_TOKENS = {TokenType.SELECT, TokenType.WITH, TokenType.L_PAREN}
+
+_PRE_VOLATILE_TOKENS = {TokenType.CREATE, TokenType.REPLACE, TokenType.UNIQUE}
+
+_TRANSACTION_KIND = {"DEFERRED", "IMMEDIATE", "EXCLUSIVE"}
+
+_TRANSACTION_CHARACTERISTICS: OPTIONS_TYPE = {
+    "ISOLATION": (
+        ("LEVEL", "REPEATABLE", "READ"),
+        ("LEVEL", "READ", "COMMITTED"),
+        ("LEVEL", "READ", "UNCOMITTED"),
+        ("LEVEL", "SERIALIZABLE"),
+    ),
+    "READ": ("WRITE", "ONLY"),
+}
+
+_CONFLICT_ACTIONS: OPTIONS_TYPE = {
+    **dict.fromkeys(("ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK", "UPDATE"), tuple()),
+    "DO": ("NOTHING", "UPDATE"),
+}
+
+_CREATE_SEQUENCE: OPTIONS_TYPE = {
+    "SCALE": ("EXTEND", "NOEXTEND"),
+    "SHARD": ("EXTEND", "NOEXTEND"),
+    "NO": ("CYCLE", "CACHE", "MAXVALUE", "MINVALUE"),
+    **dict.fromkeys(
+        (
+            "SESSION",
+            "GLOBAL",
+            "KEEP",
+            "NOKEEP",
+            "ORDER",
+            "NOORDER",
+            "NOCACHE",
+            "CYCLE",
+            "NOCYCLE",
+            "NOMINVALUE",
+            "NOMAXVALUE",
+            "NOSCALE",
+            "NOSHARD",
+        ),
+        tuple(),
+    ),
+}
+
+_ISOLATED_LOADING_OPTIONS: OPTIONS_TYPE = {"FOR": ("ALL", "INSERT", "NONE")}
+
+_USABLES: OPTIONS_TYPE = dict.fromkeys(
+    ("ROLE", "WAREHOUSE", "DATABASE", "SCHEMA", "CATALOG"), tuple()
+)
+
+_CAST_ACTIONS: OPTIONS_TYPE = dict.fromkeys(("RENAME", "ADD"), ("FIELDS",))
+
+_SCHEMA_BINDING_OPTIONS: OPTIONS_TYPE = {
+    "TYPE": ("EVOLUTION",),
+    **dict.fromkeys(("BINDING", "COMPENSATION", "EVOLUTION"), tuple()),
+}
+
+_PROCEDURE_OPTIONS: OPTIONS_TYPE = {}
+
+_EXECUTE_AS_OPTIONS: OPTIONS_TYPE = dict.fromkeys(("CALLER", "SELF", "OWNER"), tuple())
+
+_KEY_CONSTRAINT_OPTIONS: OPTIONS_TYPE = {
+    "NOT": ("ENFORCED",),
+    "MATCH": (
+        "FULL",
+        "PARTIAL",
+        "SIMPLE",
+    ),
+    "INITIALLY": ("DEFERRED", "IMMEDIATE"),
+    "USING": (
+        "BTREE",
+        "HASH",
+    ),
+    **dict.fromkeys(("DEFERRABLE", "NORELY", "RELY"), tuple()),
+}
+
+_WINDOW_EXCLUDE_OPTIONS: OPTIONS_TYPE = {
+    "NO": ("OTHERS",),
+    "CURRENT": ("ROW",),
+    **dict.fromkeys(("GROUP", "TIES"), tuple()),
+}
+
+_INSERT_ALTERNATIVES = {"ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"}
+
+_CLONE_KEYWORDS = {"CLONE", "COPY"}
+
+_HISTORICAL_DATA_PREFIX = {"AT", "BEFORE", "END"}
+
+_HISTORICAL_DATA_KIND = {"OFFSET", "STATEMENT", "STREAM", "TIMESTAMP", "VERSION"}
+
+_OPCLASS_FOLLOW_KEYWORDS = {"ASC", "DESC", "NULLS", "WITH"}
+
+_OPTYPE_FOLLOW_TOKENS = {TokenType.COMMA, TokenType.R_PAREN}
+
+_TABLE_INDEX_HINT_TOKENS = {TokenType.FORCE, TokenType.IGNORE, TokenType.USE}
+
+_VIEW_ATTRIBUTES = {"ENCRYPTION", "SCHEMABINDING", "VIEW_METADATA"}
+
+_WINDOW_ALIAS_TOKENS = _ID_VAR_TOKENS - {TokenType.RANGE, TokenType.ROWS}
+
+_WINDOW_BEFORE_PAREN_TOKENS = {TokenType.OVER}
+
+_WINDOW_SIDES = {"FOLLOWING", "PRECEDING"}
+
+_JSON_KEY_VALUE_SEPARATOR_TOKENS = {TokenType.COLON, TokenType.COMMA, TokenType.IS}
+
+_FETCH_TOKENS = _ID_VAR_TOKENS - {TokenType.ROW, TokenType.ROWS, TokenType.PERCENT}
+
+_ADD_CONSTRAINT_TOKENS = {
+    TokenType.CONSTRAINT,
+    TokenType.FOREIGN_KEY,
+    TokenType.INDEX,
+    TokenType.KEY,
+    TokenType.PRIMARY_KEY,
+    TokenType.UNIQUE,
+}
+
+_DISTINCT_TOKENS = {TokenType.DISTINCT}
+
+_UNNEST_OFFSET_ALIAS_TOKENS = _TABLE_ALIAS_TOKENS - _SET_OPERATIONS
+
+_SELECT_START_TOKENS = {TokenType.L_PAREN, TokenType.WITH, TokenType.SELECT}
+
+_COPY_INTO_VARLEN_OPTIONS = {"FILE_FORMAT", "COPY_OPTIONS", "FORMAT_OPTIONS", "CREDENTIAL"}
+
+_IS_JSON_PREDICATE_KIND = {"VALUE", "SCALAR", "ARRAY", "OBJECT"}
+
+_ODBC_DATETIME_LITERALS: t.Dict[str, t.Type[exp.Expression]] = {}
+
+_ON_CONDITION_TOKENS = {"ERROR", "NULL", "TRUE", "FALSE", "EMPTY"}
+
+_PRIVILEGE_FOLLOW_TOKENS = {TokenType.ON, TokenType.COMMA, TokenType.L_PAREN}
+
+# The style options for the DESCRIBE statement
+
+_DESCRIBE_STYLES = {"ANALYZE", "EXTENDED", "FORMATTED", "HISTORY"}
+
+_SET_ASSIGNMENT_DELIMITERS = {"=", ":=", "TO"}
+
+# The style options for the ANALYZE statement
+
+_ANALYZE_STYLES = {
+    "BUFFER_USAGE_LIMIT",
+    "FULL",
+    "LOCAL",
+    "NO_WRITE_TO_BINLOG",
+    "SAMPLE",
+    "SKIP_LOCKED",
+    "VERBOSE",
+}
+
+_ANALYZE_EXPRESSION_PARSERS = {
+    "ALL": _analyze_all,
+    "COMPUTE": _analyze_compute,
+    "DELETE": _analyze_delete,
+    "DROP": _analyze_drop,
+    "ESTIMATE": _analyze_estimate,
+    "LIST": _analyze_list,
+    "PREDICATE": _analyze_predicate,
+    "UPDATE": _analyze_update,
+    "VALIDATE": _analyze_validate,
+}
+
+_PARTITION_KEYWORDS = {"PARTITION", "SUBPARTITION"}
+
+_AMBIGUOUS_ALIAS_TOKENS = (TokenType.LIMIT, TokenType.OFFSET)
+
+_OPERATION_MODIFIERS: t.Set[str] = set()
+
+_RECURSIVE_CTE_SEARCH_KIND = {"BREADTH", "DEPTH", "CYCLE"}
+
+_MODIFIABLES = (exp.Query, exp.Table, exp.TableFromRows, exp.Values)
+
+_STRICT_CAST = True
+
+_PREFIXED_PIVOT_COLUMNS = False
+
+_IDENTIFY_PIVOT_STRINGS = False
+
+_LOG_DEFAULTS_TO_LN = False
+
+# Whether the table sample clause expects CSV syntax
+
+_TABLESAMPLE_CSV = False
+
+# The default method used for table sampling
+
+_DEFAULT_SAMPLING_METHOD: t.Optional[str] = None
+
+# Whether the SET command needs a delimiter (e.g. "=") for assignments
+
+_SET_REQUIRES_ASSIGNMENT_DELIMITER = True
+
+# Whether the TRIM function expects the characters to trim as its first argument
+
+_TRIM_PATTERN_FIRST = False
+
+# Whether string aliases are supported `SELECT COUNT(*) 'count'`
+
+_STRING_ALIASES = False
+
+# Whether query modifiers such as LIMIT are attached to the UNION node (vs its right operand)
+
+_MODIFIERS_ATTACHED_TO_SET_OP = True
+
+_SET_OP_MODIFIERS = {"order", "limit", "offset"}
+
+# Whether to parse IF statements that aren't followed by a left parenthesis as commands
+
+_NO_PAREN_IF_COMMANDS = True
+
+# Whether the -> and ->> operators expect documents of type JSON (e.g. Postgres)
+
+_JSON_ARROWS_REQUIRE_JSON_TYPE = False
+
+# Whether the `:` operator is used to extract a value from a VARIANT column
+
+_COLON_IS_VARIANT_EXTRACT = False
+
+# Whether or not a VALUES keyword needs to be followed by '(' to form a VALUES clause.
+# If this is True and '(' is not found, the keyword will be treated as an identifier
+
+_VALUES_FOLLOWED_BY_PAREN = True
+
+# Whether implicit unnesting is supported, e.g. SELECT 1 FROM y.z AS z, z.a (Redshift)
+
+_SUPPORTS_IMPLICIT_UNNEST = False
+
+# Whether or not interval spans are supported, INTERVAL 1 YEAR TO MONTHS
+
+_INTERVAL_SPANS = True
+
+# Whether a PARTITION clause can follow a table reference
+
+_SUPPORTS_PARTITION_SELECTION = False
+
+# Whether the `name AS expr` schema/column constraint requires parentheses around `expr`
+
+_WRAPPED_TRANSFORM_COLUMN_CONSTRAINT = True
+
+# Whether the 'AS' keyword is optional in the CTE definition syntax
+
+_OPTIONAL_ALIAS_TOKEN_CTE = True
+
+# Whether renaming a column with an ALTER statement requires the presence of the COLUMN keyword
+
+_ALTER_RENAME_REQUIRES_COLUMN = True
+
+# Whether Alter statements are allowed to contain Partition specifications
+
+_ALTER_TABLE_PARTITIONS = False
+
+# Whether all join types have the same precedence, i.e., they "naturally" produce a left-deep tree.
+# In standard SQL, joins that use the JOIN keyword take higher precedence than comma-joins. That is
+# to say, JOIN operators happen before comma operators. This is not the case in some dialects, such
+# as BigQuery, where all joins have the same precedence.
+
+_JOINS_HAVE_EQUAL_PRECEDENCE = False
+
+# Whether TIMESTAMP <literal> can produce a zone-aware timestamp
+
+_ZONE_AWARE_TIMESTAMP_CONSTRUCTOR = False
+
+# Whether map literals support arbitrary expressions as keys.
+# When True, allows complex keys like arrays or literals: {[1, 2]: 3}, {1: 2} (e.g. DuckDB).
+# When False, keys are typically restricted to identifiers.
+
+_MAP_KEYS_ARE_ARBITRARY_EXPRESSIONS = False
+
+# Whether JSON_EXTRACT requires a JSON expression as the first argument, e.g this
+# is true for Snowflake but not for BigQuery which can also process strings
+
+_JSON_EXTRACT_REQUIRES_JSON_EXPRESSION = False
+
+# Dialects like Databricks support JOINS without join criteria
+# Adding an ON TRUE, makes transpilation semantically correct for other dialects
+
+_ADD_JOIN_ON_TRUE = False
+
+# Whether INTERVAL spans with literal format '\d+ hh:[mm:[ss[.ff]]]'
+# can omit the span unit `DAY TO MINUTE` or `DAY TO SECOND`
+
+_SUPPORTS_OMITTED_INTERVAL_SPAN_UNIT = False
+
+
+@mypyc_attr(allow_interpreted_subclasses=True)
+class Parser:
     """
     Parser consumes a list of tokens produced by the Tokenizer and produces a parsed syntax tree.
 
@@ -287,997 +2956,152 @@ class Parser(metaclass=_Parser):
             Default: 3
     """
 
-    FUNCTIONS: t.Dict[str, t.Callable] = {
-        **{name: func.from_arg_list for name, func in exp.FUNCTION_BY_NAME.items()},
-        **dict.fromkeys(("COALESCE", "IFNULL", "NVL"), build_coalesce),
-        "ARRAY": lambda args, dialect: exp.Array(expressions=args),
-        "ARRAYAGG": lambda args, dialect: exp.ArrayAgg(
-            this=seq_get(args, 0), nulls_excluded=dialect.ARRAY_AGG_INCLUDES_NULLS is None or None
-        ),
-        "ARRAY_AGG": lambda args, dialect: exp.ArrayAgg(
-            this=seq_get(args, 0), nulls_excluded=dialect.ARRAY_AGG_INCLUDES_NULLS is None or None
-        ),
-        "ARRAY_APPEND": build_array_append,
-        "ARRAY_CAT": build_array_concat,
-        "ARRAY_CONCAT": build_array_concat,
-        "ARRAY_PREPEND": build_array_prepend,
-        "ARRAY_REMOVE": build_array_remove,
-        "COUNT": lambda args: exp.Count(this=seq_get(args, 0), expressions=args[1:], big_int=True),
-        "CONCAT": lambda args, dialect: exp.Concat(
-            expressions=args,
-            safe=not dialect.STRICT_STRING_CONCAT,
-            coalesce=dialect.CONCAT_COALESCE,
-        ),
-        "CONCAT_WS": lambda args, dialect: exp.ConcatWs(
-            expressions=args,
-            safe=not dialect.STRICT_STRING_CONCAT,
-            coalesce=dialect.CONCAT_COALESCE,
-        ),
-        "CONVERT_TIMEZONE": build_convert_timezone,
-        "DATE_TO_DATE_STR": lambda args: exp.Cast(
-            this=seq_get(args, 0),
-            to=exp.DataType(this=exp.DataType.Type.TEXT),
-        ),
-        "GENERATE_DATE_ARRAY": lambda args: exp.GenerateDateArray(
-            start=seq_get(args, 0),
-            end=seq_get(args, 1),
-            step=seq_get(args, 2) or exp.Interval(this=exp.Literal.string(1), unit=exp.var("DAY")),
-        ),
-        "GENERATE_UUID": lambda args, dialect: exp.Uuid(
-            is_string=dialect.UUID_IS_STRING_TYPE or None
-        ),
-        "GLOB": lambda args: exp.Glob(this=seq_get(args, 1), expression=seq_get(args, 0)),
-        "GREATEST": lambda args, dialect: exp.Greatest(
-            this=seq_get(args, 0),
-            expressions=args[1:],
-            ignore_nulls=dialect.LEAST_GREATEST_IGNORES_NULLS,
-        ),
-        "LEAST": lambda args, dialect: exp.Least(
-            this=seq_get(args, 0),
-            expressions=args[1:],
-            ignore_nulls=dialect.LEAST_GREATEST_IGNORES_NULLS,
-        ),
-        "HEX": build_hex,
-        "JSON_EXTRACT": build_extract_json_with_path(exp.JSONExtract),
-        "JSON_EXTRACT_SCALAR": build_extract_json_with_path(exp.JSONExtractScalar),
-        "JSON_EXTRACT_PATH_TEXT": build_extract_json_with_path(exp.JSONExtractScalar),
-        "JSON_KEYS": lambda args, dialect: exp.JSONKeys(
-            this=seq_get(args, 0), expression=dialect.to_json_path(seq_get(args, 1))
-        ),
-        "LIKE": build_like,
-        "LOG": build_logarithm,
-        "LOG2": lambda args: exp.Log(this=exp.Literal.number(2), expression=seq_get(args, 0)),
-        "LOG10": lambda args: exp.Log(this=exp.Literal.number(10), expression=seq_get(args, 0)),
-        "LOWER": build_lower,
-        "LPAD": lambda args: build_pad(args),
-        "LEFTPAD": lambda args: build_pad(args),
-        "LTRIM": lambda args: build_trim(args),
-        "MOD": build_mod,
-        "RIGHTPAD": lambda args: build_pad(args, is_left=False),
-        "RPAD": lambda args: build_pad(args, is_left=False),
-        "RTRIM": lambda args: build_trim(args, is_left=False),
-        "SCOPE_RESOLUTION": lambda args: exp.ScopeResolution(expression=seq_get(args, 0))
-        if len(args) != 2
-        else exp.ScopeResolution(this=seq_get(args, 0), expression=seq_get(args, 1)),
-        "STRPOS": exp.StrPosition.from_arg_list,
-        "CHARINDEX": lambda args: build_locate_strposition(args),
-        "INSTR": exp.StrPosition.from_arg_list,
-        "LOCATE": lambda args: build_locate_strposition(args),
-        "TIME_TO_TIME_STR": lambda args: exp.Cast(
-            this=seq_get(args, 0),
-            to=exp.DataType(this=exp.DataType.Type.TEXT),
-        ),
-        "TO_HEX": build_hex,
-        "TS_OR_DS_TO_DATE_STR": lambda args: exp.Substring(
-            this=exp.Cast(
-                this=seq_get(args, 0),
-                to=exp.DataType(this=exp.DataType.Type.TEXT),
-            ),
-            start=exp.Literal.number(1),
-            length=exp.Literal.number(10),
-        ),
-        "UNNEST": lambda args: exp.Unnest(expressions=ensure_list(seq_get(args, 0))),
-        "UPPER": build_upper,
-        "UUID": lambda args, dialect: exp.Uuid(is_string=dialect.UUID_IS_STRING_TYPE or None),
-        "VAR_MAP": build_var_map,
+    FUNCTIONS: t.ClassVar = _FUNCTIONS
+    NO_PAREN_FUNCTIONS: t.ClassVar = _NO_PAREN_FUNCTIONS
+    STRUCT_TYPE_TOKENS: t.ClassVar = _STRUCT_TYPE_TOKENS
+    NESTED_TYPE_TOKENS: t.ClassVar = _NESTED_TYPE_TOKENS
+    ENUM_TYPE_TOKENS: t.ClassVar = _ENUM_TYPE_TOKENS
+    AGGREGATE_TYPE_TOKENS: t.ClassVar = _AGGREGATE_TYPE_TOKENS
+    TYPE_TOKENS: t.ClassVar = _TYPE_TOKENS
+    SIGNED_TO_UNSIGNED_TYPE_TOKEN: t.ClassVar = _SIGNED_TO_UNSIGNED_TYPE_TOKEN
+    SUBQUERY_PREDICATES: t.ClassVar = _SUBQUERY_PREDICATES
+    RESERVED_TOKENS: t.ClassVar = _RESERVED_TOKENS
+    DB_CREATABLES: t.ClassVar = _DB_CREATABLES
+    CREATABLES: t.ClassVar = _CREATABLES
+    ALTERABLES: t.ClassVar = _ALTERABLES
+    ID_VAR_TOKENS: t.ClassVar = _ID_VAR_TOKENS
+    TABLE_ALIAS_TOKENS: t.ClassVar = _TABLE_ALIAS_TOKENS
+    ALIAS_TOKENS: t.ClassVar = _ALIAS_TOKENS
+    COLON_PLACEHOLDER_TOKENS: t.ClassVar = _COLON_PLACEHOLDER_TOKENS
+    ARRAY_CONSTRUCTORS: t.ClassVar = _ARRAY_CONSTRUCTORS
+    COMMENT_TABLE_ALIAS_TOKENS: t.ClassVar = _COMMENT_TABLE_ALIAS_TOKENS
+    UPDATE_ALIAS_TOKENS: t.ClassVar = _UPDATE_ALIAS_TOKENS
+    TRIM_TYPES: t.ClassVar = _TRIM_TYPES
+    FUNC_TOKENS: t.ClassVar = _FUNC_TOKENS
+    CONJUNCTION: t.ClassVar = _CONJUNCTION
+    ASSIGNMENT: t.ClassVar = _ASSIGNMENT
+    DISJUNCTION: t.ClassVar = _DISJUNCTION
+    EQUALITY: t.ClassVar = _EQUALITY
+    COMPARISON: t.ClassVar = _COMPARISON
+    BITWISE: t.ClassVar = _BITWISE
+    TERM: t.ClassVar = _TERM
+    FACTOR: t.ClassVar = _FACTOR
+    EXPONENT: t.ClassVar = _EXPONENT
+    TIMES: t.ClassVar = _TIMES
+    TIMESTAMPS: t.ClassVar = _TIMESTAMPS
+    SET_OPERATIONS: t.ClassVar = _SET_OPERATIONS
+    JOIN_METHODS: t.ClassVar = _JOIN_METHODS
+    JOIN_SIDES: t.ClassVar = _JOIN_SIDES
+    JOIN_KINDS: t.ClassVar = _JOIN_KINDS
+    JOIN_HINTS: t.ClassVar = _JOIN_HINTS
+    LAMBDAS: t.ClassVar = _LAMBDAS
+    COLUMN_OPERATORS: t.ClassVar = _COLUMN_OPERATORS
+    CAST_COLUMN_OPERATORS: t.ClassVar = _CAST_COLUMN_OPERATORS
+    EXPRESSION_PARSERS: t.ClassVar = _EXPRESSION_PARSERS
+    STATEMENT_PARSERS: t.ClassVar = _STATEMENT_PARSERS
+    UNARY_PARSERS: t.ClassVar = _UNARY_PARSERS
+    STRING_PARSERS: t.ClassVar = _STRING_PARSERS
+    NUMERIC_PARSERS: t.ClassVar = _NUMERIC_PARSERS
+    PRIMARY_PARSERS: t.ClassVar = _PRIMARY_PARSERS
+    PLACEHOLDER_PARSERS: t.ClassVar = _PLACEHOLDER_PARSERS
+    RANGE_PARSERS: t.ClassVar = _RANGE_PARSERS
+    PIPE_SYNTAX_TRANSFORM_PARSERS: t.ClassVar = _PIPE_SYNTAX_TRANSFORM_PARSERS
+    PROPERTY_PARSERS: t.ClassVar = _PROPERTY_PARSERS
+    CONSTRAINT_PARSERS: t.ClassVar = _CONSTRAINT_PARSERS
+    ALTER_PARSERS: t.ClassVar = _ALTER_PARSERS
+    ALTER_ALTER_PARSERS: t.ClassVar = _ALTER_ALTER_PARSERS
+    SCHEMA_UNNAMED_CONSTRAINTS: t.ClassVar = _SCHEMA_UNNAMED_CONSTRAINTS
+    NO_PAREN_FUNCTION_PARSERS: t.ClassVar = _NO_PAREN_FUNCTION_PARSERS
+    INVALID_FUNC_NAME_TOKENS: t.ClassVar = _INVALID_FUNC_NAME_TOKENS
+    FUNCTIONS_WITH_ALIASED_ARGS: t.ClassVar = _FUNCTIONS_WITH_ALIASED_ARGS
+    KEY_VALUE_DEFINITIONS: t.ClassVar = _KEY_VALUE_DEFINITIONS
+    FUNCTION_PARSERS: t.ClassVar = _FUNCTION_PARSERS
+    QUERY_MODIFIER_PARSERS: t.ClassVar = _QUERY_MODIFIER_PARSERS
+    QUERY_MODIFIER_TOKENS: t.ClassVar = _QUERY_MODIFIER_TOKENS
+    SET_PARSERS: t.ClassVar[t.Dict[str, t.Callable]] = {
+        "GLOBAL": _set_global,
+        "LOCAL": _set_local,
+        "SESSION": _set_session,
+        "TRANSACTION": _set_transaction,
     }
 
-    NO_PAREN_FUNCTIONS = {
-        TokenType.CURRENT_DATE: exp.CurrentDate,
-        TokenType.CURRENT_DATETIME: exp.CurrentDate,
-        TokenType.CURRENT_TIME: exp.CurrentTime,
-        TokenType.CURRENT_TIMESTAMP: exp.CurrentTimestamp,
-        TokenType.CURRENT_USER: exp.CurrentUser,
-        TokenType.LOCALTIME: exp.Localtime,
-        TokenType.LOCALTIMESTAMP: exp.Localtimestamp,
-        TokenType.CURRENT_ROLE: exp.CurrentRole,
-    }
+    SHOW_PARSERS: t.ClassVar[t.Dict[str, t.Callable]] = {}
 
-    STRUCT_TYPE_TOKENS = {
-        TokenType.FILE,
-        TokenType.NESTED,
-        TokenType.OBJECT,
-        TokenType.STRUCT,
-        TokenType.UNION,
-    }
-
-    NESTED_TYPE_TOKENS = {
-        TokenType.ARRAY,
-        TokenType.LIST,
-        TokenType.LOWCARDINALITY,
-        TokenType.MAP,
-        TokenType.NULLABLE,
-        TokenType.RANGE,
-        *STRUCT_TYPE_TOKENS,
-    }
-
-    ENUM_TYPE_TOKENS = {
-        TokenType.DYNAMIC,
-        TokenType.ENUM,
-        TokenType.ENUM8,
-        TokenType.ENUM16,
-    }
-
-    AGGREGATE_TYPE_TOKENS = {
-        TokenType.AGGREGATEFUNCTION,
-        TokenType.SIMPLEAGGREGATEFUNCTION,
-    }
-
-    TYPE_TOKENS = {
-        TokenType.BIT,
-        TokenType.BOOLEAN,
-        TokenType.TINYINT,
-        TokenType.UTINYINT,
-        TokenType.SMALLINT,
-        TokenType.USMALLINT,
-        TokenType.INT,
-        TokenType.UINT,
-        TokenType.BIGINT,
-        TokenType.UBIGINT,
-        TokenType.BIGNUM,
-        TokenType.INT128,
-        TokenType.UINT128,
-        TokenType.INT256,
-        TokenType.UINT256,
-        TokenType.MEDIUMINT,
-        TokenType.UMEDIUMINT,
-        TokenType.FIXEDSTRING,
-        TokenType.FLOAT,
-        TokenType.DOUBLE,
-        TokenType.UDOUBLE,
-        TokenType.CHAR,
-        TokenType.NCHAR,
-        TokenType.VARCHAR,
-        TokenType.NVARCHAR,
-        TokenType.BPCHAR,
-        TokenType.TEXT,
-        TokenType.MEDIUMTEXT,
-        TokenType.LONGTEXT,
-        TokenType.BLOB,
-        TokenType.MEDIUMBLOB,
-        TokenType.LONGBLOB,
-        TokenType.BINARY,
-        TokenType.VARBINARY,
-        TokenType.JSON,
-        TokenType.JSONB,
-        TokenType.INTERVAL,
-        TokenType.TINYBLOB,
-        TokenType.TINYTEXT,
-        TokenType.TIME,
-        TokenType.TIMETZ,
-        TokenType.TIME_NS,
-        TokenType.TIMESTAMP,
-        TokenType.TIMESTAMP_S,
-        TokenType.TIMESTAMP_MS,
-        TokenType.TIMESTAMP_NS,
-        TokenType.TIMESTAMPTZ,
-        TokenType.TIMESTAMPLTZ,
-        TokenType.TIMESTAMPNTZ,
-        TokenType.DATETIME,
-        TokenType.DATETIME2,
-        TokenType.DATETIME64,
-        TokenType.SMALLDATETIME,
-        TokenType.DATE,
-        TokenType.DATE32,
-        TokenType.INT4RANGE,
-        TokenType.INT4MULTIRANGE,
-        TokenType.INT8RANGE,
-        TokenType.INT8MULTIRANGE,
-        TokenType.NUMRANGE,
-        TokenType.NUMMULTIRANGE,
-        TokenType.TSRANGE,
-        TokenType.TSMULTIRANGE,
-        TokenType.TSTZRANGE,
-        TokenType.TSTZMULTIRANGE,
-        TokenType.DATERANGE,
-        TokenType.DATEMULTIRANGE,
-        TokenType.DECIMAL,
-        TokenType.DECIMAL32,
-        TokenType.DECIMAL64,
-        TokenType.DECIMAL128,
-        TokenType.DECIMAL256,
-        TokenType.DECFLOAT,
-        TokenType.UDECIMAL,
-        TokenType.BIGDECIMAL,
-        TokenType.UUID,
-        TokenType.GEOGRAPHY,
-        TokenType.GEOGRAPHYPOINT,
-        TokenType.GEOMETRY,
-        TokenType.POINT,
-        TokenType.RING,
-        TokenType.LINESTRING,
-        TokenType.MULTILINESTRING,
-        TokenType.POLYGON,
-        TokenType.MULTIPOLYGON,
-        TokenType.HLLSKETCH,
-        TokenType.HSTORE,
-        TokenType.PSEUDO_TYPE,
-        TokenType.SUPER,
-        TokenType.SERIAL,
-        TokenType.SMALLSERIAL,
-        TokenType.BIGSERIAL,
-        TokenType.XML,
-        TokenType.YEAR,
-        TokenType.USERDEFINED,
-        TokenType.MONEY,
-        TokenType.SMALLMONEY,
-        TokenType.ROWVERSION,
-        TokenType.IMAGE,
-        TokenType.VARIANT,
-        TokenType.VECTOR,
-        TokenType.VOID,
-        TokenType.OBJECT,
-        TokenType.OBJECT_IDENTIFIER,
-        TokenType.INET,
-        TokenType.IPADDRESS,
-        TokenType.IPPREFIX,
-        TokenType.IPV4,
-        TokenType.IPV6,
-        TokenType.UNKNOWN,
-        TokenType.NOTHING,
-        TokenType.NULL,
-        TokenType.NAME,
-        TokenType.TDIGEST,
-        TokenType.DYNAMIC,
-        *ENUM_TYPE_TOKENS,
-        *NESTED_TYPE_TOKENS,
-        *AGGREGATE_TYPE_TOKENS,
-    }
-
-    SIGNED_TO_UNSIGNED_TYPE_TOKEN = {
-        TokenType.BIGINT: TokenType.UBIGINT,
-        TokenType.INT: TokenType.UINT,
-        TokenType.MEDIUMINT: TokenType.UMEDIUMINT,
-        TokenType.SMALLINT: TokenType.USMALLINT,
-        TokenType.TINYINT: TokenType.UTINYINT,
-        TokenType.DECIMAL: TokenType.UDECIMAL,
-        TokenType.DOUBLE: TokenType.UDOUBLE,
-    }
-
-    SUBQUERY_PREDICATES = {
-        TokenType.ANY: exp.Any,
-        TokenType.ALL: exp.All,
-        TokenType.EXISTS: exp.Exists,
-        TokenType.SOME: exp.Any,
-    }
-
-    RESERVED_TOKENS = {
-        *Tokenizer.SINGLE_TOKENS.values(),
-        TokenType.SELECT,
-    } - {TokenType.IDENTIFIER}
-
-    DB_CREATABLES = {
-        TokenType.DATABASE,
-        TokenType.DICTIONARY,
-        TokenType.FILE_FORMAT,
-        TokenType.MODEL,
-        TokenType.NAMESPACE,
-        TokenType.SCHEMA,
-        TokenType.SEMANTIC_VIEW,
-        TokenType.SEQUENCE,
-        TokenType.SINK,
-        TokenType.SOURCE,
-        TokenType.STAGE,
-        TokenType.STORAGE_INTEGRATION,
-        TokenType.STREAMLIT,
-        TokenType.TABLE,
-        TokenType.TAG,
-        TokenType.VIEW,
-        TokenType.WAREHOUSE,
-    }
-
-    CREATABLES = {
-        TokenType.COLUMN,
-        TokenType.CONSTRAINT,
-        TokenType.FOREIGN_KEY,
-        TokenType.FUNCTION,
-        TokenType.INDEX,
-        TokenType.PROCEDURE,
-        *DB_CREATABLES,
-    }
-
-    ALTERABLES = {
-        TokenType.INDEX,
-        TokenType.TABLE,
-        TokenType.VIEW,
-        TokenType.SESSION,
-    }
-
-    # Tokens that can represent identifiers
-    ID_VAR_TOKENS = {
-        TokenType.ALL,
-        TokenType.ANALYZE,
-        TokenType.ATTACH,
-        TokenType.VAR,
-        TokenType.ANTI,
-        TokenType.APPLY,
-        TokenType.ASC,
-        TokenType.ASOF,
-        TokenType.AUTO_INCREMENT,
-        TokenType.BEGIN,
-        TokenType.BPCHAR,
-        TokenType.CACHE,
-        TokenType.CASE,
-        TokenType.COLLATE,
-        TokenType.COMMAND,
-        TokenType.COMMENT,
-        TokenType.COMMIT,
-        TokenType.CONSTRAINT,
-        TokenType.COPY,
-        TokenType.CUBE,
-        TokenType.CURRENT_SCHEMA,
-        TokenType.DEFAULT,
-        TokenType.DELETE,
-        TokenType.DESC,
-        TokenType.DESCRIBE,
-        TokenType.DETACH,
-        TokenType.DICTIONARY,
-        TokenType.DIV,
-        TokenType.END,
-        TokenType.EXECUTE,
-        TokenType.EXPORT,
-        TokenType.ESCAPE,
-        TokenType.FALSE,
-        TokenType.FIRST,
-        TokenType.FILTER,
-        TokenType.FINAL,
-        TokenType.FORMAT,
-        TokenType.FULL,
-        TokenType.GET,
-        TokenType.IDENTIFIER,
-        TokenType.INOUT,
-        TokenType.IS,
-        TokenType.ISNULL,
-        TokenType.INTERVAL,
-        TokenType.KEEP,
-        TokenType.KILL,
-        TokenType.LEFT,
-        TokenType.LIMIT,
-        TokenType.LOAD,
-        TokenType.LOCK,
-        TokenType.MATCH,
-        TokenType.MERGE,
-        TokenType.NATURAL,
-        TokenType.NEXT,
-        TokenType.OFFSET,
-        TokenType.OPERATOR,
-        TokenType.ORDINALITY,
-        TokenType.OVER,
-        TokenType.OVERLAPS,
-        TokenType.OVERWRITE,
-        TokenType.PARTITION,
-        TokenType.PERCENT,
-        TokenType.PIVOT,
-        TokenType.PRAGMA,
-        TokenType.PUT,
-        TokenType.RANGE,
-        TokenType.RECURSIVE,
-        TokenType.REFERENCES,
-        TokenType.REFRESH,
-        TokenType.RENAME,
-        TokenType.REPLACE,
-        TokenType.RIGHT,
-        TokenType.ROLLUP,
-        TokenType.ROW,
-        TokenType.ROWS,
-        TokenType.SEMI,
-        TokenType.SET,
-        TokenType.SETTINGS,
-        TokenType.SHOW,
-        TokenType.TEMPORARY,
-        TokenType.TOP,
-        TokenType.TRUE,
-        TokenType.TRUNCATE,
-        TokenType.UNIQUE,
-        TokenType.UNNEST,
-        TokenType.UNPIVOT,
-        TokenType.UPDATE,
-        TokenType.USE,
-        TokenType.VOLATILE,
-        TokenType.WINDOW,
-        *ALTERABLES,
-        *CREATABLES,
-        *SUBQUERY_PREDICATES,
-        *TYPE_TOKENS,
-        *NO_PAREN_FUNCTIONS,
-    }
-    ID_VAR_TOKENS.remove(TokenType.UNION)
-
-    TABLE_ALIAS_TOKENS = ID_VAR_TOKENS - {
-        TokenType.ANTI,
-        TokenType.ASOF,
-        TokenType.FULL,
-        TokenType.LEFT,
-        TokenType.LOCK,
-        TokenType.NATURAL,
-        TokenType.RIGHT,
-        TokenType.SEMI,
-        TokenType.WINDOW,
-    }
-
-    ALIAS_TOKENS = ID_VAR_TOKENS
-
-    COLON_PLACEHOLDER_TOKENS = ID_VAR_TOKENS
-
-    ARRAY_CONSTRUCTORS = {
-        "ARRAY": exp.Array,
-        "LIST": exp.List,
-    }
-
-    COMMENT_TABLE_ALIAS_TOKENS = TABLE_ALIAS_TOKENS - {TokenType.IS}
-
-    UPDATE_ALIAS_TOKENS = TABLE_ALIAS_TOKENS - {TokenType.SET}
-
-    TRIM_TYPES = {"LEADING", "TRAILING", "BOTH"}
-
-    FUNC_TOKENS = {
-        TokenType.COLLATE,
-        TokenType.COMMAND,
-        TokenType.CURRENT_DATE,
-        TokenType.CURRENT_DATETIME,
-        TokenType.CURRENT_SCHEMA,
-        TokenType.CURRENT_TIMESTAMP,
-        TokenType.CURRENT_TIME,
-        TokenType.CURRENT_USER,
-        TokenType.CURRENT_CATALOG,
-        TokenType.FILTER,
-        TokenType.FIRST,
-        TokenType.FORMAT,
-        TokenType.GET,
-        TokenType.GLOB,
-        TokenType.IDENTIFIER,
-        TokenType.INDEX,
-        TokenType.ISNULL,
-        TokenType.ILIKE,
-        TokenType.INSERT,
-        TokenType.LIKE,
-        TokenType.LOCALTIME,
-        TokenType.LOCALTIMESTAMP,
-        TokenType.MERGE,
-        TokenType.NEXT,
-        TokenType.OFFSET,
-        TokenType.PRIMARY_KEY,
-        TokenType.RANGE,
-        TokenType.REPLACE,
-        TokenType.RLIKE,
-        TokenType.ROW,
-        TokenType.SESSION_USER,
-        TokenType.UNNEST,
-        TokenType.VAR,
-        TokenType.LEFT,
-        TokenType.RIGHT,
-        TokenType.SEQUENCE,
-        TokenType.DATE,
-        TokenType.DATETIME,
-        TokenType.TABLE,
-        TokenType.TIMESTAMP,
-        TokenType.TIMESTAMPTZ,
-        TokenType.TRUNCATE,
-        TokenType.UTC_DATE,
-        TokenType.UTC_TIME,
-        TokenType.UTC_TIMESTAMP,
-        TokenType.WINDOW,
-        TokenType.XOR,
-        *TYPE_TOKENS,
-        *SUBQUERY_PREDICATES,
-    }
-
-    CONJUNCTION: t.Dict[TokenType, t.Type[exp.Expression]] = {
-        TokenType.AND: exp.And,
-    }
-
-    ASSIGNMENT: t.Dict[TokenType, t.Type[exp.Expression]] = {
-        TokenType.COLON_EQ: exp.PropertyEQ,
-    }
-
-    DISJUNCTION: t.Dict[TokenType, t.Type[exp.Expression]] = {
-        TokenType.OR: exp.Or,
-    }
-
-    EQUALITY = {
-        TokenType.EQ: exp.EQ,
-        TokenType.NEQ: exp.NEQ,
-        TokenType.NULLSAFE_EQ: exp.NullSafeEQ,
-    }
-
-    COMPARISON = {
-        TokenType.GT: exp.GT,
-        TokenType.GTE: exp.GTE,
-        TokenType.LT: exp.LT,
-        TokenType.LTE: exp.LTE,
-    }
-
-    BITWISE = {
-        TokenType.AMP: exp.BitwiseAnd,
-        TokenType.CARET: exp.BitwiseXor,
-        TokenType.PIPE: exp.BitwiseOr,
-    }
-
-    TERM = {
-        TokenType.DASH: exp.Sub,
-        TokenType.PLUS: exp.Add,
-        TokenType.MOD: exp.Mod,
-        TokenType.COLLATE: exp.Collate,
-    }
-
-    FACTOR = {
-        TokenType.DIV: exp.IntDiv,
-        TokenType.LR_ARROW: exp.Distance,
-        TokenType.SLASH: exp.Div,
-        TokenType.STAR: exp.Mul,
-    }
-
-    EXPONENT: t.Dict[TokenType, t.Type[exp.Expression]] = {}
-
-    TIMES = {
-        TokenType.TIME,
-        TokenType.TIMETZ,
-    }
-
-    TIMESTAMPS = {
-        TokenType.TIMESTAMP,
-        TokenType.TIMESTAMPNTZ,
-        TokenType.TIMESTAMPTZ,
-        TokenType.TIMESTAMPLTZ,
-        *TIMES,
-    }
-
-    SET_OPERATIONS = {
-        TokenType.UNION,
-        TokenType.INTERSECT,
-        TokenType.EXCEPT,
-    }
-
-    JOIN_METHODS = {
-        TokenType.ASOF,
-        TokenType.NATURAL,
-        TokenType.POSITIONAL,
-    }
-
-    JOIN_SIDES = {
-        TokenType.LEFT,
-        TokenType.RIGHT,
-        TokenType.FULL,
-    }
-
-    JOIN_KINDS = {
-        TokenType.ANTI,
-        TokenType.CROSS,
-        TokenType.INNER,
-        TokenType.OUTER,
-        TokenType.SEMI,
-        TokenType.STRAIGHT_JOIN,
-    }
-
-    JOIN_HINTS: t.Set[str] = set()
-
-    LAMBDAS = {
-        TokenType.ARROW: lambda self, expressions: self.expression(
-            exp.Lambda,
-            this=self._replace_lambda(
-                self._parse_disjunction(),
-                expressions,
-            ),
-            expressions=expressions,
-        ),
-        TokenType.FARROW: lambda self, expressions: self.expression(
-            exp.Kwarg,
-            this=exp.var(expressions[0].name),
-            expression=self._parse_disjunction(),
-        ),
-    }
-
-    COLUMN_OPERATORS = {
-        TokenType.DOT: None,
-        TokenType.DOTCOLON: lambda self, this, to: self.expression(
-            exp.JSONCast,
-            this=this,
-            to=to,
-        ),
-        TokenType.DCOLON: lambda self, this, to: self.build_cast(
-            strict=self.STRICT_CAST, this=this, to=to
-        ),
-        TokenType.ARROW: lambda self, this, path: self.expression(
-            exp.JSONExtract,
-            this=this,
-            expression=self.dialect.to_json_path(path),
-            only_json_types=self.JSON_ARROWS_REQUIRE_JSON_TYPE,
-        ),
-        TokenType.DARROW: lambda self, this, path: self.expression(
-            exp.JSONExtractScalar,
-            this=this,
-            expression=self.dialect.to_json_path(path),
-            only_json_types=self.JSON_ARROWS_REQUIRE_JSON_TYPE,
-            scalar_only=self.dialect.JSON_EXTRACT_SCALAR_SCALAR_ONLY,
-        ),
-        TokenType.HASH_ARROW: lambda self, this, path: self.expression(
-            exp.JSONBExtract,
-            this=this,
-            expression=path,
-        ),
-        TokenType.DHASH_ARROW: lambda self, this, path: self.expression(
-            exp.JSONBExtractScalar,
-            this=this,
-            expression=path,
-        ),
-        TokenType.PLACEHOLDER: lambda self, this, key: self.expression(
-            exp.JSONBContains,
-            this=this,
-            expression=key,
-        ),
-    }
-
-    CAST_COLUMN_OPERATORS = {
-        TokenType.DOTCOLON,
-        TokenType.DCOLON,
-    }
-
-    EXPRESSION_PARSERS = {
-        exp.Cluster: lambda self: self._parse_sort(exp.Cluster, TokenType.CLUSTER_BY),
-        exp.Column: lambda self: self._parse_column(),
-        exp.ColumnDef: lambda self: self._parse_column_def(self._parse_column()),
-        exp.Condition: lambda self: self._parse_disjunction(),
-        exp.DataType: lambda self: self._parse_types(allow_identifiers=False, schema=True),
-        exp.Expression: lambda self: self._parse_expression(),
-        exp.From: lambda self: self._parse_from(joins=True),
-        exp.GrantPrincipal: lambda self: self._parse_grant_principal(),
-        exp.GrantPrivilege: lambda self: self._parse_grant_privilege(),
-        exp.Group: lambda self: self._parse_group(),
-        exp.Having: lambda self: self._parse_having(),
-        exp.Hint: lambda self: self._parse_hint_body(),
-        exp.Identifier: lambda self: self._parse_id_var(),
-        exp.Join: lambda self: self._parse_join(),
-        exp.Lambda: lambda self: self._parse_lambda(),
-        exp.Lateral: lambda self: self._parse_lateral(),
-        exp.Limit: lambda self: self._parse_limit(),
-        exp.Offset: lambda self: self._parse_offset(),
-        exp.Order: lambda self: self._parse_order(),
-        exp.Ordered: lambda self: self._parse_ordered(),
-        exp.Properties: lambda self: self._parse_properties(),
-        exp.PartitionedByProperty: lambda self: self._parse_partitioned_by(),
-        exp.Qualify: lambda self: self._parse_qualify(),
-        exp.Returning: lambda self: self._parse_returning(),
-        exp.Select: lambda self: self._parse_select(),
-        exp.Sort: lambda self: self._parse_sort(exp.Sort, TokenType.SORT_BY),
-        exp.Table: lambda self: self._parse_table_parts(),
-        exp.TableAlias: lambda self: self._parse_table_alias(),
-        exp.Tuple: lambda self: self._parse_value(values=False),
-        exp.Whens: lambda self: self._parse_when_matched(),
-        exp.Where: lambda self: self._parse_where(),
-        exp.Window: lambda self: self._parse_named_window(),
-        exp.With: lambda self: self._parse_with(),
-        "JOIN_TYPE": lambda self: self._parse_join_parts(),
-    }
-
-    STATEMENT_PARSERS = {
-        TokenType.ALTER: lambda self: self._parse_alter(),
-        TokenType.ANALYZE: lambda self: self._parse_analyze(),
-        TokenType.BEGIN: lambda self: self._parse_transaction(),
-        TokenType.CACHE: lambda self: self._parse_cache(),
-        TokenType.COMMENT: lambda self: self._parse_comment(),
-        TokenType.COMMIT: lambda self: self._parse_commit_or_rollback(),
-        TokenType.COPY: lambda self: self._parse_copy(),
-        TokenType.CREATE: lambda self: self._parse_create(),
-        TokenType.DELETE: lambda self: self._parse_delete(),
-        TokenType.DESC: lambda self: self._parse_describe(),
-        TokenType.DESCRIBE: lambda self: self._parse_describe(),
-        TokenType.DROP: lambda self: self._parse_drop(),
-        TokenType.GRANT: lambda self: self._parse_grant(),
-        TokenType.REVOKE: lambda self: self._parse_revoke(),
-        TokenType.INSERT: lambda self: self._parse_insert(),
-        TokenType.KILL: lambda self: self._parse_kill(),
-        TokenType.LOAD: lambda self: self._parse_load(),
-        TokenType.MERGE: lambda self: self._parse_merge(),
-        TokenType.PIVOT: lambda self: self._parse_simplified_pivot(),
-        TokenType.PRAGMA: lambda self: self.expression(exp.Pragma, this=self._parse_expression()),
-        TokenType.REFRESH: lambda self: self._parse_refresh(),
-        TokenType.ROLLBACK: lambda self: self._parse_commit_or_rollback(),
-        TokenType.SET: lambda self: self._parse_set(),
-        TokenType.TRUNCATE: lambda self: self._parse_truncate_table(),
-        TokenType.UNCACHE: lambda self: self._parse_uncache(),
-        TokenType.UNPIVOT: lambda self: self._parse_simplified_pivot(is_unpivot=True),
-        TokenType.UPDATE: lambda self: self._parse_update(),
-        TokenType.USE: lambda self: self._parse_use(),
-        TokenType.SEMICOLON: lambda self: exp.Semicolon(),
-    }
-
-    UNARY_PARSERS = {
-        TokenType.PLUS: lambda self: self._parse_unary(),  # Unary + is handled as a no-op
-        TokenType.NOT: lambda self: self.expression(exp.Not, this=self._parse_equality()),
-        TokenType.TILDE: lambda self: self.expression(exp.BitwiseNot, this=self._parse_unary()),
-        TokenType.DASH: lambda self: self.expression(exp.Neg, this=self._parse_unary()),
-        TokenType.PIPE_SLASH: lambda self: self.expression(exp.Sqrt, this=self._parse_unary()),
-        TokenType.DPIPE_SLASH: lambda self: self.expression(exp.Cbrt, this=self._parse_unary()),
-    }
-
-    STRING_PARSERS = {
-        TokenType.HEREDOC_STRING: lambda self, token: self.expression(exp.RawString, token=token),
-        TokenType.NATIONAL_STRING: lambda self, token: self.expression(exp.National, token=token),
-        TokenType.RAW_STRING: lambda self, token: self.expression(exp.RawString, token=token),
-        TokenType.STRING: lambda self, token: self.expression(
-            exp.Literal, token=token, is_string=True
-        ),
-        TokenType.UNICODE_STRING: lambda self, token: self.expression(
-            exp.UnicodeString,
-            token=token,
-            escape=self._match_text_seq("UESCAPE") and self._parse_string(),
-        ),
-    }
-
-    NUMERIC_PARSERS = {
-        TokenType.BIT_STRING: lambda self, token: self.expression(exp.BitString, token=token),
-        TokenType.BYTE_STRING: lambda self, token: self.expression(
-            exp.ByteString,
-            token=token,
-            is_bytes=self.dialect.BYTE_STRING_IS_BYTES_TYPE or None,
-        ),
-        TokenType.HEX_STRING: lambda self, token: self.expression(
-            exp.HexString,
-            token=token,
-            is_integer=self.dialect.HEX_STRING_IS_INTEGER_TYPE or None,
-        ),
-        TokenType.NUMBER: lambda self, token: self.expression(
-            exp.Literal, token=token, is_string=False
-        ),
-    }
-
-    PRIMARY_PARSERS = {
-        **STRING_PARSERS,
-        **NUMERIC_PARSERS,
-        TokenType.INTRODUCER: lambda self, token: self._parse_introducer(token),
-        TokenType.NULL: lambda self, _: self.expression(exp.Null),
-        TokenType.TRUE: lambda self, _: self.expression(exp.Boolean, this=True),
-        TokenType.FALSE: lambda self, _: self.expression(exp.Boolean, this=False),
-        TokenType.SESSION_PARAMETER: lambda self, _: self._parse_session_parameter(),
-        TokenType.STAR: lambda self, _: self._parse_star_ops(),
-    }
-
-    PLACEHOLDER_PARSERS = {
-        TokenType.PLACEHOLDER: lambda self: self.expression(exp.Placeholder),
-        TokenType.PARAMETER: lambda self: self._parse_parameter(),
-        TokenType.COLON: lambda self: (
-            self.expression(exp.Placeholder, this=self._prev.text)
-            if self._match_set(self.COLON_PLACEHOLDER_TOKENS)
-            else None
-        ),
-    }
-
-    RANGE_PARSERS = {
-        TokenType.AT_GT: binary_range_parser(exp.ArrayContainsAll),
-        TokenType.BETWEEN: lambda self, this: self._parse_between(this),
-        TokenType.GLOB: binary_range_parser(exp.Glob),
-        TokenType.ILIKE: binary_range_parser(exp.ILike),
-        TokenType.IN: lambda self, this: self._parse_in(this),
-        TokenType.IRLIKE: binary_range_parser(exp.RegexpILike),
-        TokenType.IS: lambda self, this: self._parse_is(this),
-        TokenType.LIKE: binary_range_parser(exp.Like),
-        TokenType.LT_AT: binary_range_parser(exp.ArrayContainsAll, reverse_args=True),
-        TokenType.OVERLAPS: binary_range_parser(exp.Overlaps),
-        TokenType.RLIKE: binary_range_parser(exp.RegexpLike),
-        TokenType.SIMILAR_TO: binary_range_parser(exp.SimilarTo),
-        TokenType.FOR: lambda self, this: self._parse_comprehension(this),
-        TokenType.QMARK_AMP: binary_range_parser(exp.JSONBContainsAllTopKeys),
-        TokenType.QMARK_PIPE: binary_range_parser(exp.JSONBContainsAnyTopKeys),
-        TokenType.HASH_DASH: binary_range_parser(exp.JSONBDeleteAtPath),
-        TokenType.ADJACENT: binary_range_parser(exp.Adjacent),
-        TokenType.OPERATOR: lambda self, this: self._parse_operator(this),
-        TokenType.AMP_LT: binary_range_parser(exp.ExtendsLeft),
-        TokenType.AMP_GT: binary_range_parser(exp.ExtendsRight),
-    }
-
-    PIPE_SYNTAX_TRANSFORM_PARSERS = {
-        "AGGREGATE": lambda self, query: self._parse_pipe_syntax_aggregate(query),
-        "AS": lambda self, query: self._build_pipe_cte(
-            query, [exp.Star()], self._parse_table_alias()
-        ),
-        "EXTEND": lambda self, query: self._parse_pipe_syntax_extend(query),
-        "LIMIT": lambda self, query: self._parse_pipe_syntax_limit(query),
-        "ORDER BY": lambda self, query: query.order_by(
-            self._parse_order(), append=False, copy=False
-        ),
-        "PIVOT": lambda self, query: self._parse_pipe_syntax_pivot(query),
-        "SELECT": lambda self, query: self._parse_pipe_syntax_select(query),
-        "TABLESAMPLE": lambda self, query: self._parse_pipe_syntax_tablesample(query),
-        "UNPIVOT": lambda self, query: self._parse_pipe_syntax_pivot(query),
-        "WHERE": lambda self, query: query.where(self._parse_where(), copy=False),
-    }
-
-    PROPERTY_PARSERS: t.Dict[str, t.Callable] = {
-        "ALLOWED_VALUES": lambda self: self.expression(
-            exp.AllowedValuesProperty, expressions=self._parse_csv(self._parse_primary)
-        ),
-        "ALGORITHM": lambda self: self._parse_property_assignment(exp.AlgorithmProperty),
-        "AUTO": lambda self: self._parse_auto_property(),
-        "AUTO_INCREMENT": lambda self: self._parse_property_assignment(exp.AutoIncrementProperty),
-        "BACKUP": lambda self: self.expression(
-            exp.BackupProperty, this=self._parse_var(any_token=True)
-        ),
-        "BLOCKCOMPRESSION": lambda self: self._parse_blockcompression(),
-        "CHARSET": lambda self, **kwargs: self._parse_character_set(**kwargs),
-        "CHARACTER SET": lambda self, **kwargs: self._parse_character_set(**kwargs),
-        "CHECKSUM": lambda self: self._parse_checksum(),
-        "CLUSTER BY": lambda self: self._parse_cluster(),
-        "CLUSTERED": lambda self: self._parse_clustered_by(),
-        "COLLATE": lambda self, **kwargs: self._parse_property_assignment(
-            exp.CollateProperty, **kwargs
-        ),
-        "COMMENT": lambda self: self._parse_property_assignment(exp.SchemaCommentProperty),
-        "CONTAINS": lambda self: self._parse_contains_property(),
-        "COPY": lambda self: self._parse_copy_property(),
-        "DATABLOCKSIZE": lambda self, **kwargs: self._parse_datablocksize(**kwargs),
-        "DATA_DELETION": lambda self: self._parse_data_deletion_property(),
-        "DEFINER": lambda self: self._parse_definer(),
-        "DETERMINISTIC": lambda self: self.expression(
-            exp.StabilityProperty, this=exp.Literal.string("IMMUTABLE")
-        ),
-        "DISTRIBUTED": lambda self: self._parse_distributed_property(),
-        "DUPLICATE": lambda self: self._parse_composite_key_property(exp.DuplicateKeyProperty),
-        "DYNAMIC": lambda self: self.expression(exp.DynamicProperty),
-        "DISTKEY": lambda self: self._parse_distkey(),
-        "DISTSTYLE": lambda self: self._parse_property_assignment(exp.DistStyleProperty),
-        "EMPTY": lambda self: self.expression(exp.EmptyProperty),
-        "ENGINE": lambda self: self._parse_property_assignment(exp.EngineProperty),
-        "ENVIRONMENT": lambda self: self.expression(
-            exp.EnviromentProperty, expressions=self._parse_wrapped_csv(self._parse_assignment)
-        ),
-        "EXECUTE": lambda self: self._parse_property_assignment(exp.ExecuteAsProperty),
-        "EXTERNAL": lambda self: self.expression(exp.ExternalProperty),
-        "FALLBACK": lambda self, **kwargs: self._parse_fallback(**kwargs),
-        "FORMAT": lambda self: self._parse_property_assignment(exp.FileFormatProperty),
-        "FREESPACE": lambda self: self._parse_freespace(),
-        "GLOBAL": lambda self: self.expression(exp.GlobalProperty),
-        "HEAP": lambda self: self.expression(exp.HeapProperty),
-        "ICEBERG": lambda self: self.expression(exp.IcebergProperty),
-        "IMMUTABLE": lambda self: self.expression(
-            exp.StabilityProperty, this=exp.Literal.string("IMMUTABLE")
-        ),
-        "INHERITS": lambda self: self.expression(
-            exp.InheritsProperty, expressions=self._parse_wrapped_csv(self._parse_table)
-        ),
-        "INPUT": lambda self: self.expression(exp.InputModelProperty, this=self._parse_schema()),
-        "JOURNAL": lambda self, **kwargs: self._parse_journal(**kwargs),
-        "LANGUAGE": lambda self: self._parse_property_assignment(exp.LanguageProperty),
-        "LAYOUT": lambda self: self._parse_dict_property(this="LAYOUT"),
-        "LIFETIME": lambda self: self._parse_dict_range(this="LIFETIME"),
-        "LIKE": lambda self: self._parse_create_like(),
-        "LOCATION": lambda self: self._parse_property_assignment(exp.LocationProperty),
-        "LOCK": lambda self: self._parse_locking(),
-        "LOCKING": lambda self: self._parse_locking(),
-        "LOG": lambda self, **kwargs: self._parse_log(**kwargs),
-        "MATERIALIZED": lambda self: self.expression(exp.MaterializedProperty),
-        "MERGEBLOCKRATIO": lambda self, **kwargs: self._parse_mergeblockratio(**kwargs),
-        "MODIFIES": lambda self: self._parse_modifies_property(),
-        "MULTISET": lambda self: self.expression(exp.SetProperty, multi=True),
-        "NO": lambda self: self._parse_no_property(),
-        "ON": lambda self: self._parse_on_property(),
-        "ORDER BY": lambda self: self._parse_order(skip_order_token=True),
-        "OUTPUT": lambda self: self.expression(exp.OutputModelProperty, this=self._parse_schema()),
-        "PARTITION": lambda self: self._parse_partitioned_of(),
-        "PARTITION BY": lambda self: self._parse_partitioned_by(),
-        "PARTITIONED BY": lambda self: self._parse_partitioned_by(),
-        "PARTITIONED_BY": lambda self: self._parse_partitioned_by(),
-        "PRIMARY KEY": lambda self: self._parse_primary_key(in_props=True),
-        "RANGE": lambda self: self._parse_dict_range(this="RANGE"),
-        "READS": lambda self: self._parse_reads_property(),
-        "REMOTE": lambda self: self._parse_remote_with_connection(),
-        "RETURNS": lambda self: self._parse_returns(),
-        "STRICT": lambda self: self.expression(exp.StrictProperty),
-        "STREAMING": lambda self: self.expression(exp.StreamingTableProperty),
-        "ROW": lambda self: self._parse_row(),
-        "ROW_FORMAT": lambda self: self._parse_property_assignment(exp.RowFormatProperty),
-        "SAMPLE": lambda self: self.expression(
-            exp.SampleProperty, this=self._match_text_seq("BY") and self._parse_bitwise()
-        ),
-        "SECURE": lambda self: self.expression(exp.SecureProperty),
-        "SECURITY": lambda self: self._parse_security(),
-        "SET": lambda self: self.expression(exp.SetProperty, multi=False),
-        "SETTINGS": lambda self: self._parse_settings_property(),
-        "SHARING": lambda self: self._parse_property_assignment(exp.SharingProperty),
-        "SORTKEY": lambda self: self._parse_sortkey(),
-        "SOURCE": lambda self: self._parse_dict_property(this="SOURCE"),
-        "STABLE": lambda self: self.expression(
-            exp.StabilityProperty, this=exp.Literal.string("STABLE")
-        ),
-        "STORED": lambda self: self._parse_stored(),
-        "SYSTEM_VERSIONING": lambda self: self._parse_system_versioning_property(),
-        "TBLPROPERTIES": lambda self: self._parse_wrapped_properties(),
-        "TEMP": lambda self: self.expression(exp.TemporaryProperty),
-        "TEMPORARY": lambda self: self.expression(exp.TemporaryProperty),
-        "TO": lambda self: self._parse_to_table(),
-        "TRANSIENT": lambda self: self.expression(exp.TransientProperty),
-        "TRANSFORM": lambda self: self.expression(
-            exp.TransformModelProperty, expressions=self._parse_wrapped_csv(self._parse_expression)
-        ),
-        "TTL": lambda self: self._parse_ttl(),
-        "USING": lambda self: self._parse_property_assignment(exp.FileFormatProperty),
-        "UNLOGGED": lambda self: self.expression(exp.UnloggedProperty),
-        "VOLATILE": lambda self: self._parse_volatile_property(),
-        "WITH": lambda self: self._parse_with_property(),
-    }
-
-    CONSTRAINT_PARSERS = {
-        "AUTOINCREMENT": lambda self: self._parse_auto_increment(),
-        "AUTO_INCREMENT": lambda self: self._parse_auto_increment(),
-        "CASESPECIFIC": lambda self: self.expression(exp.CaseSpecificColumnConstraint, not_=False),
-        "CHARACTER SET": lambda self: self.expression(
-            exp.CharacterSetColumnConstraint, this=self._parse_var_or_string()
-        ),
-        "CHECK": lambda self: self._parse_check_constraint(),
-        "COLLATE": lambda self: self.expression(
-            exp.CollateColumnConstraint,
-            this=self._parse_identifier() or self._parse_column(),
-        ),
-        "COMMENT": lambda self: self.expression(
-            exp.CommentColumnConstraint, this=self._parse_string()
-        ),
-        "COMPRESS": lambda self: self._parse_compress(),
-        "CLUSTERED": lambda self: self.expression(
-            exp.ClusteredColumnConstraint, this=self._parse_wrapped_csv(self._parse_ordered)
-        ),
-        "NONCLUSTERED": lambda self: self.expression(
-            exp.NonClusteredColumnConstraint, this=self._parse_wrapped_csv(self._parse_ordered)
-        ),
-        "DEFAULT": lambda self: self.expression(
-            exp.DefaultColumnConstraint, this=self._parse_bitwise()
-        ),
-        "ENCODE": lambda self: self.expression(exp.EncodeColumnConstraint, this=self._parse_var()),
-        "EPHEMERAL": lambda self: self.expression(
-            exp.EphemeralColumnConstraint, this=self._parse_bitwise()
-        ),
-        "EXCLUDE": lambda self: self.expression(
-            exp.ExcludeColumnConstraint, this=self._parse_index_params()
-        ),
-        "FOREIGN KEY": lambda self: self._parse_foreign_key(),
-        "FORMAT": lambda self: self.expression(
-            exp.DateFormatColumnConstraint, this=self._parse_var_or_string()
-        ),
-        "GENERATED": lambda self: self._parse_generated_as_identity(),
-        "IDENTITY": lambda self: self._parse_auto_increment(),
-        "INLINE": lambda self: self._parse_inline(),
-        "LIKE": lambda self: self._parse_create_like(),
-        "NOT": lambda self: self._parse_not_constraint(),
-        "NULL": lambda self: self.expression(exp.NotNullColumnConstraint, allow_null=True),
-        "ON": lambda self: (
-            self._match(TokenType.UPDATE)
-            and self.expression(exp.OnUpdateColumnConstraint, this=self._parse_function())
-        )
-        or self.expression(exp.OnProperty, this=self._parse_id_var()),
-        "PATH": lambda self: self.expression(exp.PathColumnConstraint, this=self._parse_string()),
-        "PERIOD": lambda self: self._parse_period_for_system_time(),
-        "PRIMARY KEY": lambda self: self._parse_primary_key(),
-        "REFERENCES": lambda self: self._parse_references(match=False),
-        "TITLE": lambda self: self.expression(
-            exp.TitleColumnConstraint, this=self._parse_var_or_string()
-        ),
-        "TTL": lambda self: self.expression(exp.MergeTreeTTL, expressions=[self._parse_bitwise()]),
-        "UNIQUE": lambda self: self._parse_unique(),
-        "UPPERCASE": lambda self: self.expression(exp.UppercaseColumnConstraint),
-        "WITH": lambda self: self.expression(
-            exp.Properties, expressions=self._parse_wrapped_properties()
-        ),
-        "BUCKET": lambda self: self._parse_partitioned_by_bucket_or_truncate(),
-        "TRUNCATE": lambda self: self._parse_partitioned_by_bucket_or_truncate(),
-    }
+    TYPE_LITERAL_PARSERS: t.ClassVar = _TYPE_LITERAL_PARSERS
+    TYPE_CONVERTERS: t.ClassVar = _TYPE_CONVERTERS
+    DDL_SELECT_TOKENS: t.ClassVar = _DDL_SELECT_TOKENS
+    PRE_VOLATILE_TOKENS: t.ClassVar = _PRE_VOLATILE_TOKENS
+    TRANSACTION_KIND: t.ClassVar = _TRANSACTION_KIND
+    TRANSACTION_CHARACTERISTICS: t.ClassVar = _TRANSACTION_CHARACTERISTICS
+    CONFLICT_ACTIONS: t.ClassVar = _CONFLICT_ACTIONS
+    CREATE_SEQUENCE: t.ClassVar = _CREATE_SEQUENCE
+    ISOLATED_LOADING_OPTIONS: t.ClassVar = _ISOLATED_LOADING_OPTIONS
+    USABLES: t.ClassVar = _USABLES
+    CAST_ACTIONS: t.ClassVar = _CAST_ACTIONS
+    SCHEMA_BINDING_OPTIONS: t.ClassVar = _SCHEMA_BINDING_OPTIONS
+    PROCEDURE_OPTIONS: t.ClassVar = _PROCEDURE_OPTIONS
+    EXECUTE_AS_OPTIONS: t.ClassVar = _EXECUTE_AS_OPTIONS
+    KEY_CONSTRAINT_OPTIONS: t.ClassVar = _KEY_CONSTRAINT_OPTIONS
+    WINDOW_EXCLUDE_OPTIONS: t.ClassVar = _WINDOW_EXCLUDE_OPTIONS
+    INSERT_ALTERNATIVES: t.ClassVar = _INSERT_ALTERNATIVES
+    CLONE_KEYWORDS: t.ClassVar = _CLONE_KEYWORDS
+    HISTORICAL_DATA_PREFIX: t.ClassVar = _HISTORICAL_DATA_PREFIX
+    HISTORICAL_DATA_KIND: t.ClassVar = _HISTORICAL_DATA_KIND
+    OPCLASS_FOLLOW_KEYWORDS: t.ClassVar = _OPCLASS_FOLLOW_KEYWORDS
+    OPTYPE_FOLLOW_TOKENS: t.ClassVar = _OPTYPE_FOLLOW_TOKENS
+    TABLE_INDEX_HINT_TOKENS: t.ClassVar = _TABLE_INDEX_HINT_TOKENS
+    VIEW_ATTRIBUTES: t.ClassVar = _VIEW_ATTRIBUTES
+    WINDOW_ALIAS_TOKENS: t.ClassVar = _WINDOW_ALIAS_TOKENS
+    WINDOW_BEFORE_PAREN_TOKENS: t.ClassVar = _WINDOW_BEFORE_PAREN_TOKENS
+    WINDOW_SIDES: t.ClassVar = _WINDOW_SIDES
+    JSON_KEY_VALUE_SEPARATOR_TOKENS: t.ClassVar = _JSON_KEY_VALUE_SEPARATOR_TOKENS
+    FETCH_TOKENS: t.ClassVar = _FETCH_TOKENS
+    ADD_CONSTRAINT_TOKENS: t.ClassVar = _ADD_CONSTRAINT_TOKENS
+    DISTINCT_TOKENS: t.ClassVar = _DISTINCT_TOKENS
+    UNNEST_OFFSET_ALIAS_TOKENS: t.ClassVar = _UNNEST_OFFSET_ALIAS_TOKENS
+    SELECT_START_TOKENS: t.ClassVar = _SELECT_START_TOKENS
+    COPY_INTO_VARLEN_OPTIONS: t.ClassVar = _COPY_INTO_VARLEN_OPTIONS
+    IS_JSON_PREDICATE_KIND: t.ClassVar = _IS_JSON_PREDICATE_KIND
+    ODBC_DATETIME_LITERALS: t.ClassVar = _ODBC_DATETIME_LITERALS
+    ON_CONDITION_TOKENS: t.ClassVar = _ON_CONDITION_TOKENS
+    PRIVILEGE_FOLLOW_TOKENS: t.ClassVar = _PRIVILEGE_FOLLOW_TOKENS
+    DESCRIBE_STYLES: t.ClassVar = _DESCRIBE_STYLES
+    SET_ASSIGNMENT_DELIMITERS: t.ClassVar = _SET_ASSIGNMENT_DELIMITERS
+    ANALYZE_STYLES: t.ClassVar = _ANALYZE_STYLES
+    ANALYZE_EXPRESSION_PARSERS: t.ClassVar = _ANALYZE_EXPRESSION_PARSERS
+    PARTITION_KEYWORDS: t.ClassVar = _PARTITION_KEYWORDS
+    AMBIGUOUS_ALIAS_TOKENS: t.ClassVar = _AMBIGUOUS_ALIAS_TOKENS
+    OPERATION_MODIFIERS: t.ClassVar = _OPERATION_MODIFIERS
+    RECURSIVE_CTE_SEARCH_KIND: t.ClassVar = _RECURSIVE_CTE_SEARCH_KIND
+    MODIFIABLES: t.ClassVar = _MODIFIABLES
+    STRICT_CAST: t.ClassVar = _STRICT_CAST
+    PREFIXED_PIVOT_COLUMNS: t.ClassVar = _PREFIXED_PIVOT_COLUMNS
+    IDENTIFY_PIVOT_STRINGS: t.ClassVar = _IDENTIFY_PIVOT_STRINGS
+    LOG_DEFAULTS_TO_LN: t.ClassVar = _LOG_DEFAULTS_TO_LN
+    TABLESAMPLE_CSV: t.ClassVar = _TABLESAMPLE_CSV
+    DEFAULT_SAMPLING_METHOD: t.ClassVar = _DEFAULT_SAMPLING_METHOD
+    SET_REQUIRES_ASSIGNMENT_DELIMITER: t.ClassVar = _SET_REQUIRES_ASSIGNMENT_DELIMITER
+    TRIM_PATTERN_FIRST: t.ClassVar = _TRIM_PATTERN_FIRST
+    STRING_ALIASES: t.ClassVar = _STRING_ALIASES
+    MODIFIERS_ATTACHED_TO_SET_OP: t.ClassVar = _MODIFIERS_ATTACHED_TO_SET_OP
+    SET_OP_MODIFIERS: t.ClassVar = _SET_OP_MODIFIERS
+    NO_PAREN_IF_COMMANDS: t.ClassVar = _NO_PAREN_IF_COMMANDS
+    JSON_ARROWS_REQUIRE_JSON_TYPE: t.ClassVar = _JSON_ARROWS_REQUIRE_JSON_TYPE
+    COLON_IS_VARIANT_EXTRACT: t.ClassVar = _COLON_IS_VARIANT_EXTRACT
+    VALUES_FOLLOWED_BY_PAREN: t.ClassVar = _VALUES_FOLLOWED_BY_PAREN
+    SUPPORTS_IMPLICIT_UNNEST: t.ClassVar = _SUPPORTS_IMPLICIT_UNNEST
+    INTERVAL_SPANS: t.ClassVar = _INTERVAL_SPANS
+    SUPPORTS_PARTITION_SELECTION: t.ClassVar = _SUPPORTS_PARTITION_SELECTION
+    WRAPPED_TRANSFORM_COLUMN_CONSTRAINT: t.ClassVar = _WRAPPED_TRANSFORM_COLUMN_CONSTRAINT
+    OPTIONAL_ALIAS_TOKEN_CTE: t.ClassVar = _OPTIONAL_ALIAS_TOKEN_CTE
+    ALTER_RENAME_REQUIRES_COLUMN: t.ClassVar = _ALTER_RENAME_REQUIRES_COLUMN
+    ALTER_TABLE_PARTITIONS: t.ClassVar = _ALTER_TABLE_PARTITIONS
+    JOINS_HAVE_EQUAL_PRECEDENCE: t.ClassVar = _JOINS_HAVE_EQUAL_PRECEDENCE
+    ZONE_AWARE_TIMESTAMP_CONSTRUCTOR: t.ClassVar = _ZONE_AWARE_TIMESTAMP_CONSTRUCTOR
+    MAP_KEYS_ARE_ARBITRARY_EXPRESSIONS: t.ClassVar = _MAP_KEYS_ARE_ARBITRARY_EXPRESSIONS
+    JSON_EXTRACT_REQUIRES_JSON_EXPRESSION: t.ClassVar = _JSON_EXTRACT_REQUIRES_JSON_EXPRESSION
+    ADD_JOIN_ON_TRUE: t.ClassVar = _ADD_JOIN_ON_TRUE
+    SUPPORTS_OMITTED_INTERVAL_SPAN_UNIT: t.ClassVar = _SUPPORTS_OMITTED_INTERVAL_SPAN_UNIT
 
     def _parse_partitioned_by_bucket_or_truncate(self) -> t.Optional[exp.Expression]:
         if not self._match(TokenType.L_PAREN, advance=False):
@@ -1297,420 +3121,299 @@ class Parser(metaclass=_Parser):
         this, expression = seq_get(args, 0), seq_get(args, 1)
 
         if isinstance(this, exp.Literal):
-            # Check for Iceberg partition transforms (bucket / truncate) and ensure their arguments are in the right order
-            #  - For Hive, it's `bucket(<num buckets>, <col name>)` or `truncate(<num_chars>, <col_name>)`
-            #  - For Trino, it's reversed - `bucket(<col name>, <num buckets>)` or `truncate(<col_name>, <num_chars>)`
-            # Both variants are canonicalized in the latter i.e `bucket(<col name>, <num buckets>)`
-            #
-            # Hive ref: https://docs.aws.amazon.com/athena/latest/ug/querying-iceberg-creating-tables.html#querying-iceberg-partitioning
-            # Trino ref: https://docs.aws.amazon.com/athena/latest/ug/create-table-as.html#ctas-table-properties
             this, expression = expression, this
 
         return self.expression(klass, this=this, expression=expression)
 
-    ALTER_PARSERS = {
-        "ADD": lambda self: self._parse_alter_table_add(),
-        "AS": lambda self: self._parse_select(),
-        "ALTER": lambda self: self._parse_alter_table_alter(),
-        "CLUSTER BY": lambda self: self._parse_cluster(wrapped=True),
-        "DELETE": lambda self: self.expression(exp.Delete, where=self._parse_where()),
-        "DROP": lambda self: self._parse_alter_table_drop(),
-        "RENAME": lambda self: self._parse_alter_table_rename(),
-        "SET": lambda self: self._parse_alter_table_set(),
-        "SWAP": lambda self: self.expression(
-            exp.SwapTable, this=self._match(TokenType.WITH) and self._parse_table(schema=True)
-        ),
-    }
-
-    ALTER_ALTER_PARSERS = {
-        "DISTKEY": lambda self: self._parse_alter_diststyle(),
-        "DISTSTYLE": lambda self: self._parse_alter_diststyle(),
-        "SORTKEY": lambda self: self._parse_alter_sortkey(),
-        "COMPOUND": lambda self: self._parse_alter_sortkey(compound=True),
-    }
-
-    SCHEMA_UNNAMED_CONSTRAINTS = {
-        "CHECK",
-        "EXCLUDE",
-        "FOREIGN KEY",
-        "LIKE",
-        "PERIOD",
-        "PRIMARY KEY",
-        "UNIQUE",
-        "BUCKET",
-        "TRUNCATE",
-    }
-
-    NO_PAREN_FUNCTION_PARSERS = {
-        "ANY": lambda self: self.expression(exp.Any, this=self._parse_bitwise()),
-        "CASE": lambda self: self._parse_case(),
-        "CONNECT_BY_ROOT": lambda self: self.expression(
-            exp.ConnectByRoot, this=self._parse_column()
-        ),
-        "IF": lambda self: self._parse_if(),
-    }
-
-    INVALID_FUNC_NAME_TOKENS = {
-        TokenType.IDENTIFIER,
-        TokenType.STRING,
-    }
-
-    FUNCTIONS_WITH_ALIASED_ARGS = {"STRUCT"}
-
-    KEY_VALUE_DEFINITIONS = (exp.Alias, exp.EQ, exp.PropertyEQ, exp.Slice)
-
-    FUNCTION_PARSERS = {
-        **{
-            name: lambda self: self._parse_max_min_by(exp.ArgMax) for name in exp.ArgMax.sql_names()
-        },
-        **{
-            name: lambda self: self._parse_max_min_by(exp.ArgMin) for name in exp.ArgMin.sql_names()
-        },
-        "CAST": lambda self: self._parse_cast(self.STRICT_CAST),
-        "CEIL": lambda self: self._parse_ceil_floor(exp.Ceil),
-        "CONVERT": lambda self: self._parse_convert(self.STRICT_CAST),
-        "CHAR": lambda self: self._parse_char(),
-        "CHR": lambda self: self._parse_char(),
-        "DECODE": lambda self: self._parse_decode(),
-        "EXTRACT": lambda self: self._parse_extract(),
-        "FLOOR": lambda self: self._parse_ceil_floor(exp.Floor),
-        "GAP_FILL": lambda self: self._parse_gap_fill(),
-        "INITCAP": lambda self: self._parse_initcap(),
-        "JSON_OBJECT": lambda self: self._parse_json_object(),
-        "JSON_OBJECTAGG": lambda self: self._parse_json_object(agg=True),
-        "JSON_TABLE": lambda self: self._parse_json_table(),
-        "MATCH": lambda self: self._parse_match_against(),
-        "NORMALIZE": lambda self: self._parse_normalize(),
-        "OPENJSON": lambda self: self._parse_open_json(),
-        "OVERLAY": lambda self: self._parse_overlay(),
-        "POSITION": lambda self: self._parse_position(),
-        "SAFE_CAST": lambda self: self._parse_cast(False, safe=True),
-        "STRING_AGG": lambda self: self._parse_string_agg(),
-        "SUBSTRING": lambda self: self._parse_substring(),
-        "TRIM": lambda self: self._parse_trim(),
-        "TRY_CAST": lambda self: self._parse_cast(False, safe=True),
-        "TRY_CONVERT": lambda self: self._parse_convert(False, safe=True),
-        "XMLELEMENT": lambda self: self._parse_xml_element(),
-        "XMLTABLE": lambda self: self._parse_xml_table(),
-    }
-
-    QUERY_MODIFIER_PARSERS = {
-        TokenType.MATCH_RECOGNIZE: lambda self: ("match", self._parse_match_recognize()),
-        TokenType.PREWHERE: lambda self: ("prewhere", self._parse_prewhere()),
-        TokenType.WHERE: lambda self: ("where", self._parse_where()),
-        TokenType.GROUP_BY: lambda self: ("group", self._parse_group()),
-        TokenType.HAVING: lambda self: ("having", self._parse_having()),
-        TokenType.QUALIFY: lambda self: ("qualify", self._parse_qualify()),
-        TokenType.WINDOW: lambda self: ("windows", self._parse_window_clause()),
-        TokenType.ORDER_BY: lambda self: ("order", self._parse_order()),
-        TokenType.LIMIT: lambda self: ("limit", self._parse_limit()),
-        TokenType.FETCH: lambda self: ("limit", self._parse_limit()),
-        TokenType.OFFSET: lambda self: ("offset", self._parse_offset()),
-        TokenType.FOR: lambda self: ("locks", self._parse_locks()),
-        TokenType.LOCK: lambda self: ("locks", self._parse_locks()),
-        TokenType.TABLE_SAMPLE: lambda self: ("sample", self._parse_table_sample(as_modifier=True)),
-        TokenType.USING: lambda self: ("sample", self._parse_table_sample(as_modifier=True)),
-        TokenType.CLUSTER_BY: lambda self: (
-            "cluster",
-            self._parse_sort(exp.Cluster, TokenType.CLUSTER_BY),
-        ),
-        TokenType.DISTRIBUTE_BY: lambda self: (
-            "distribute",
-            self._parse_sort(exp.Distribute, TokenType.DISTRIBUTE_BY),
-        ),
-        TokenType.SORT_BY: lambda self: ("sort", self._parse_sort(exp.Sort, TokenType.SORT_BY)),
-        TokenType.CONNECT_BY: lambda self: ("connect", self._parse_connect(skip_start_token=True)),
-        TokenType.START_WITH: lambda self: ("connect", self._parse_connect()),
-    }
-    QUERY_MODIFIER_TOKENS = set(QUERY_MODIFIER_PARSERS)
-
-    SET_PARSERS = {
-        "GLOBAL": lambda self: self._parse_set_item_assignment("GLOBAL"),
-        "LOCAL": lambda self: self._parse_set_item_assignment("LOCAL"),
-        "SESSION": lambda self: self._parse_set_item_assignment("SESSION"),
-        "TRANSACTION": lambda self: self._parse_set_transaction(),
-    }
-
-    SHOW_PARSERS: t.Dict[str, t.Callable] = {}
-
-    TYPE_LITERAL_PARSERS = {
-        exp.DataType.Type.JSON: lambda self, this, _: self.expression(exp.ParseJSON, this=this),
-    }
-
-    TYPE_CONVERTERS: t.Dict[exp.DataType.Type, t.Callable[[exp.DataType], exp.DataType]] = {}
-
-    DDL_SELECT_TOKENS = {TokenType.SELECT, TokenType.WITH, TokenType.L_PAREN}
-
-    PRE_VOLATILE_TOKENS = {TokenType.CREATE, TokenType.REPLACE, TokenType.UNIQUE}
-
-    TRANSACTION_KIND = {"DEFERRED", "IMMEDIATE", "EXCLUSIVE"}
-    TRANSACTION_CHARACTERISTICS: OPTIONS_TYPE = {
-        "ISOLATION": (
-            ("LEVEL", "REPEATABLE", "READ"),
-            ("LEVEL", "READ", "COMMITTED"),
-            ("LEVEL", "READ", "UNCOMITTED"),
-            ("LEVEL", "SERIALIZABLE"),
-        ),
-        "READ": ("WRITE", "ONLY"),
-    }
-
-    CONFLICT_ACTIONS: OPTIONS_TYPE = dict.fromkeys(
-        ("ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK", "UPDATE"), tuple()
-    )
-    CONFLICT_ACTIONS["DO"] = ("NOTHING", "UPDATE")
-
-    CREATE_SEQUENCE: OPTIONS_TYPE = {
-        "SCALE": ("EXTEND", "NOEXTEND"),
-        "SHARD": ("EXTEND", "NOEXTEND"),
-        "NO": ("CYCLE", "CACHE", "MAXVALUE", "MINVALUE"),
-        **dict.fromkeys(
-            (
-                "SESSION",
-                "GLOBAL",
-                "KEEP",
-                "NOKEEP",
-                "ORDER",
-                "NOORDER",
-                "NOCACHE",
-                "CYCLE",
-                "NOCYCLE",
-                "NOMINVALUE",
-                "NOMAXVALUE",
-                "NOSCALE",
-                "NOSHARD",
-            ),
-            tuple(),
-        ),
-    }
-
-    ISOLATED_LOADING_OPTIONS: OPTIONS_TYPE = {"FOR": ("ALL", "INSERT", "NONE")}
-
-    USABLES: OPTIONS_TYPE = dict.fromkeys(
-        ("ROLE", "WAREHOUSE", "DATABASE", "SCHEMA", "CATALOG"), tuple()
-    )
-
-    CAST_ACTIONS: OPTIONS_TYPE = dict.fromkeys(("RENAME", "ADD"), ("FIELDS",))
-
-    SCHEMA_BINDING_OPTIONS: OPTIONS_TYPE = {
-        "TYPE": ("EVOLUTION",),
-        **dict.fromkeys(("BINDING", "COMPENSATION", "EVOLUTION"), tuple()),
-    }
-
-    PROCEDURE_OPTIONS: OPTIONS_TYPE = {}
-
-    EXECUTE_AS_OPTIONS: OPTIONS_TYPE = dict.fromkeys(("CALLER", "SELF", "OWNER"), tuple())
-
-    KEY_CONSTRAINT_OPTIONS: OPTIONS_TYPE = {
-        "NOT": ("ENFORCED",),
-        "MATCH": (
-            "FULL",
-            "PARTIAL",
-            "SIMPLE",
-        ),
-        "INITIALLY": ("DEFERRED", "IMMEDIATE"),
-        "USING": (
-            "BTREE",
-            "HASH",
-        ),
-        **dict.fromkeys(("DEFERRABLE", "NORELY", "RELY"), tuple()),
-    }
-
-    WINDOW_EXCLUDE_OPTIONS: OPTIONS_TYPE = {
-        "NO": ("OTHERS",),
-        "CURRENT": ("ROW",),
-        **dict.fromkeys(("GROUP", "TIES"), tuple()),
-    }
-
-    INSERT_ALTERNATIVES = {"ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"}
-
-    CLONE_KEYWORDS = {"CLONE", "COPY"}
-    HISTORICAL_DATA_PREFIX = {"AT", "BEFORE", "END"}
-    HISTORICAL_DATA_KIND = {"OFFSET", "STATEMENT", "STREAM", "TIMESTAMP", "VERSION"}
-
-    OPCLASS_FOLLOW_KEYWORDS = {"ASC", "DESC", "NULLS", "WITH"}
-
-    OPTYPE_FOLLOW_TOKENS = {TokenType.COMMA, TokenType.R_PAREN}
-
-    TABLE_INDEX_HINT_TOKENS = {TokenType.FORCE, TokenType.IGNORE, TokenType.USE}
-
-    VIEW_ATTRIBUTES = {"ENCRYPTION", "SCHEMABINDING", "VIEW_METADATA"}
-
-    WINDOW_ALIAS_TOKENS = ID_VAR_TOKENS - {TokenType.RANGE, TokenType.ROWS}
-    WINDOW_BEFORE_PAREN_TOKENS = {TokenType.OVER}
-    WINDOW_SIDES = {"FOLLOWING", "PRECEDING"}
-
-    JSON_KEY_VALUE_SEPARATOR_TOKENS = {TokenType.COLON, TokenType.COMMA, TokenType.IS}
-
-    FETCH_TOKENS = ID_VAR_TOKENS - {TokenType.ROW, TokenType.ROWS, TokenType.PERCENT}
-
-    ADD_CONSTRAINT_TOKENS = {
-        TokenType.CONSTRAINT,
-        TokenType.FOREIGN_KEY,
-        TokenType.INDEX,
-        TokenType.KEY,
-        TokenType.PRIMARY_KEY,
-        TokenType.UNIQUE,
-    }
-
-    DISTINCT_TOKENS = {TokenType.DISTINCT}
-
-    UNNEST_OFFSET_ALIAS_TOKENS = TABLE_ALIAS_TOKENS - SET_OPERATIONS
-
-    SELECT_START_TOKENS = {TokenType.L_PAREN, TokenType.WITH, TokenType.SELECT}
-
-    COPY_INTO_VARLEN_OPTIONS = {"FILE_FORMAT", "COPY_OPTIONS", "FORMAT_OPTIONS", "CREDENTIAL"}
-
-    IS_JSON_PREDICATE_KIND = {"VALUE", "SCALAR", "ARRAY", "OBJECT"}
-
-    ODBC_DATETIME_LITERALS: t.Dict[str, t.Type[exp.Expression]] = {}
-
-    ON_CONDITION_TOKENS = {"ERROR", "NULL", "TRUE", "FALSE", "EMPTY"}
-
-    PRIVILEGE_FOLLOW_TOKENS = {TokenType.ON, TokenType.COMMA, TokenType.L_PAREN}
-
-    # The style options for the DESCRIBE statement
-    DESCRIBE_STYLES = {"ANALYZE", "EXTENDED", "FORMATTED", "HISTORY"}
-
-    SET_ASSIGNMENT_DELIMITERS = {"=", ":=", "TO"}
-
-    # The style options for the ANALYZE statement
-    ANALYZE_STYLES = {
-        "BUFFER_USAGE_LIMIT",
-        "FULL",
-        "LOCAL",
-        "NO_WRITE_TO_BINLOG",
-        "SAMPLE",
-        "SKIP_LOCKED",
-        "VERBOSE",
-    }
-
-    ANALYZE_EXPRESSION_PARSERS = {
-        "ALL": lambda self: self._parse_analyze_columns(),
-        "COMPUTE": lambda self: self._parse_analyze_statistics(),
-        "DELETE": lambda self: self._parse_analyze_delete(),
-        "DROP": lambda self: self._parse_analyze_histogram(),
-        "ESTIMATE": lambda self: self._parse_analyze_statistics(),
-        "LIST": lambda self: self._parse_analyze_list(),
-        "PREDICATE": lambda self: self._parse_analyze_columns(),
-        "UPDATE": lambda self: self._parse_analyze_histogram(),
-        "VALIDATE": lambda self: self._parse_analyze_validate(),
-    }
-
-    PARTITION_KEYWORDS = {"PARTITION", "SUBPARTITION"}
-
-    AMBIGUOUS_ALIAS_TOKENS = (TokenType.LIMIT, TokenType.OFFSET)
-
-    OPERATION_MODIFIERS: t.Set[str] = set()
-
-    RECURSIVE_CTE_SEARCH_KIND = {"BREADTH", "DEPTH", "CYCLE"}
-
-    MODIFIABLES = (exp.Query, exp.Table, exp.TableFromRows, exp.Values)
-
-    STRICT_CAST = True
-
-    PREFIXED_PIVOT_COLUMNS = False
-    IDENTIFY_PIVOT_STRINGS = False
-
-    LOG_DEFAULTS_TO_LN = False
-
-    # Whether the table sample clause expects CSV syntax
-    TABLESAMPLE_CSV = False
-
-    # The default method used for table sampling
-    DEFAULT_SAMPLING_METHOD: t.Optional[str] = None
-
-    # Whether the SET command needs a delimiter (e.g. "=") for assignments
-    SET_REQUIRES_ASSIGNMENT_DELIMITER = True
-
-    # Whether the TRIM function expects the characters to trim as its first argument
-    TRIM_PATTERN_FIRST = False
-
-    # Whether string aliases are supported `SELECT COUNT(*) 'count'`
-    STRING_ALIASES = False
-
-    # Whether query modifiers such as LIMIT are attached to the UNION node (vs its right operand)
-    MODIFIERS_ATTACHED_TO_SET_OP = True
-    SET_OP_MODIFIERS = {"order", "limit", "offset"}
-
-    # Whether to parse IF statements that aren't followed by a left parenthesis as commands
-    NO_PAREN_IF_COMMANDS = True
-
-    # Whether the -> and ->> operators expect documents of type JSON (e.g. Postgres)
-    JSON_ARROWS_REQUIRE_JSON_TYPE = False
-
-    # Whether the `:` operator is used to extract a value from a VARIANT column
-    COLON_IS_VARIANT_EXTRACT = False
-
-    # Whether or not a VALUES keyword needs to be followed by '(' to form a VALUES clause.
-    # If this is True and '(' is not found, the keyword will be treated as an identifier
-    VALUES_FOLLOWED_BY_PAREN = True
-
-    # Whether implicit unnesting is supported, e.g. SELECT 1 FROM y.z AS z, z.a (Redshift)
-    SUPPORTS_IMPLICIT_UNNEST = False
-
-    # Whether or not interval spans are supported, INTERVAL 1 YEAR TO MONTHS
-    INTERVAL_SPANS = True
-
-    # Whether a PARTITION clause can follow a table reference
-    SUPPORTS_PARTITION_SELECTION = False
-
-    # Whether the `name AS expr` schema/column constraint requires parentheses around `expr`
-    WRAPPED_TRANSFORM_COLUMN_CONSTRAINT = True
-
-    # Whether the 'AS' keyword is optional in the CTE definition syntax
-    OPTIONAL_ALIAS_TOKEN_CTE = True
-
-    # Whether renaming a column with an ALTER statement requires the presence of the COLUMN keyword
-    ALTER_RENAME_REQUIRES_COLUMN = True
-
-    # Whether Alter statements are allowed to contain Partition specifications
-    ALTER_TABLE_PARTITIONS = False
-
-    # Whether all join types have the same precedence, i.e., they "naturally" produce a left-deep tree.
-    # In standard SQL, joins that use the JOIN keyword take higher precedence than comma-joins. That is
-    # to say, JOIN operators happen before comma operators. This is not the case in some dialects, such
-    # as BigQuery, where all joins have the same precedence.
-    JOINS_HAVE_EQUAL_PRECEDENCE = False
-
-    # Whether TIMESTAMP <literal> can produce a zone-aware timestamp
-    ZONE_AWARE_TIMESTAMP_CONSTRUCTOR = False
-
-    # Whether map literals support arbitrary expressions as keys.
-    # When True, allows complex keys like arrays or literals: {[1, 2]: 3}, {1: 2} (e.g. DuckDB).
-    # When False, keys are typically restricted to identifiers.
-    MAP_KEYS_ARE_ARBITRARY_EXPRESSIONS = False
-
-    # Whether JSON_EXTRACT requires a JSON expression as the first argument, e.g this
-    # is true for Snowflake but not for BigQuery which can also process strings
-    JSON_EXTRACT_REQUIRES_JSON_EXPRESSION = False
-
-    # Dialects like Databricks support JOINS without join criteria
-    # Adding an ON TRUE, makes transpilation semantically correct for other dialects
-    ADD_JOIN_ON_TRUE = False
-
-    # Whether INTERVAL spans with literal format '\d+ hh:[mm:[ss[.ff]]]'
-    # can omit the span unit `DAY TO MINUTE` or `DAY TO SECOND`
-    SUPPORTS_OMITTED_INTERVAL_SPAN_UNIT = False
-
     __slots__ = (
-        "error_level",
-        "error_message_context",
-        "max_errors",
-        "dialect",
-        "sql",
-        "errors",
         "_tokens",
         "_index",
         "_curr",
         "_next",
         "_prev",
         "_prev_comments",
+        "sql",
+        "errors",
+        "error_level",
+        "error_message_context",
+        "max_errors",
+        "dialect",
         "_pipe_cte_counter",
     )
 
+    # Type annotations from ParserCore
+    _tokens: t.List[Token]
+    _index: int
+    _curr: t.Optional[Token]
+    _next: t.Optional[Token]
+    _prev: t.Optional[Token]
+    _prev_comments: t.Optional[t.List[str]]
+    sql: str
+    errors: t.List[ParseError]
+    error_level: ErrorLevel
+    error_message_context: int
+
+    # Methods from ParserCore
+    @final
+    def _advance(self, times: int = 1) -> None:
+        self._index += times
+        self._curr = _seq_get(self._tokens, self._index)
+        self._next = _seq_get(self._tokens, self._index + 1)
+
+        if self._index > 0:
+            self._prev = self._tokens[self._index - 1]
+            self._prev_comments = self._prev.comments
+        else:
+            self._prev = None
+            self._prev_comments = None
+
+    @final
+    def _retreat(self, index: int) -> None:
+        if index != self._index:
+            self._advance(index - self._index)
+
+    @final
+    def _add_comments(self, expression: t.Optional[exp.Expression]) -> None:
+        if expression and self._prev_comments:
+            expression.add_comments(self._prev_comments)
+            self._prev_comments = None
+
+    @final
+    def _is_connected(self) -> bool:
+        return (
+            self._prev is not None
+            and self._curr is not None
+            and self._prev.end + 1 == self._curr.start
+        )
+
+    @final
+    def _match(
+        self,
+        token_type: TokenType,
+        advance: bool = True,
+        expression: t.Optional[exp.Expression] = None,
+    ) -> bool:
+        if not self._curr:
+            return False
+
+        if self._curr.token_type == token_type:
+            if advance:
+                self._advance()
+            self._add_comments(expression)
+            return True
+
+        return False
+
+    @final
+    def _match_set(self, types: t.Container[TokenType], advance: bool = True) -> bool:
+        if not self._curr:
+            return False
+
+        if self._curr.token_type in types:
+            if advance:
+                self._advance()
+            return True
+
+        return False
+
+    @final
+    def _match_pair(
+        self, token_type_a: TokenType, token_type_b: TokenType, advance: bool = True
+    ) -> bool:
+        if not self._curr or not self._next:
+            return False
+
+        if self._curr.token_type == token_type_a and self._next.token_type == token_type_b:
+            if advance:
+                self._advance(2)
+            return True
+
+        return False
+
+    @final
+    def _match_texts(self, texts: t.Collection[str], advance: bool = True) -> bool:
+        if (
+            self._curr
+            and self._curr.token_type != TokenType.STRING
+            and self._curr.text.upper() in texts
+        ):
+            if advance:
+                self._advance()
+            return True
+        return False
+
+    @final
+    def _match_text_seq(self, *texts: str, advance: bool = True) -> bool:
+        index = self._index
+        for text in texts:
+            if (
+                self._curr
+                and self._curr.token_type != TokenType.STRING
+                and self._curr.text.upper() == text
+            ):
+                self._advance()
+            else:
+                self._retreat(index)
+                return False
+
+        if not advance:
+            self._retreat(index)
+
+        return True
+
+    @final
+    def raise_error(self, message: str, token: t.Optional[Token] = None) -> None:
+        token = token or self._curr or self._prev or Token.string("")
+        formatted_sql, start_context, highlight, end_context = highlight_sql(
+            sql=self.sql,
+            positions=[(token.start, token.end)],
+            context_length=self.error_message_context,
+        )
+        formatted_message = f"{message}. Line {token.line}, Col: {token.col}.\n  {formatted_sql}"
+
+        error = ParseError.new(
+            formatted_message,
+            description=message,
+            line=token.line,
+            col=token.col,
+            start_context=start_context,
+            highlight=highlight,
+            end_context=end_context,
+        )
+
+        if self.error_level == ErrorLevel.IMMEDIATE:
+            raise error
+
+        self.errors.append(error)
+
+    @final
+    def _find_sql(self, start: Token, end: Token) -> str:
+        return self.sql[start.start : end.end + 1]
+
+    @final
+    def _match_l_paren(self, expression: t.Optional[exp.Expression] = None) -> None:
+        if not self._match(TokenType.L_PAREN, expression=expression):
+            self.raise_error("Expecting (")
+
+    @final
+    def _match_r_paren(self, expression: t.Optional[exp.Expression] = None) -> None:
+        if not self._match(TokenType.R_PAREN, expression=expression):
+            self.raise_error("Expecting )")
+
+    @final
+    def _parse_exists(self, not_: bool = False) -> t.Optional[bool]:
+        return (
+            self._match_text_seq("IF")
+            and (not not_ or self._match(TokenType.NOT))
+            and self._match(TokenType.EXISTS)
+        )
+
+    @final
+    def _parse_csv(
+        self, parse_method: t.Callable[..., t.Any], sep: TokenType = TokenType.COMMA
+    ) -> t.List[t.Any]:
+        parse_result = parse_method()
+        items = [parse_result] if parse_result is not None else []
+
+        while self._match(sep):
+            self._add_comments(parse_result)
+            parse_result = parse_method()
+            if parse_result is not None:
+                items.append(parse_result)
+
+        return items
+
+    @final
+    def _parse_wrapped(self, parse_method: t.Callable[..., t.Any], optional: bool = False) -> t.Any:
+        wrapped = self._match(TokenType.L_PAREN)
+        if not wrapped and not optional:
+            self.raise_error("Expecting (")
+        parse_result = parse_method()
+        if wrapped:
+            self._match_r_paren()
+        return parse_result
+
+    @final
+    def _parse_wrapped_csv(
+        self,
+        parse_method: t.Callable[..., t.Any],
+        sep: TokenType = TokenType.COMMA,
+        optional: bool = False,
+    ) -> t.List[t.Any]:
+        return self._parse_wrapped(
+            lambda: self._parse_csv(parse_method, sep=sep), optional=optional
+        )
+
+    @final
+    def _parse_string_as_identifier(self) -> t.Optional[exp.Identifier]:
+        if self._match(TokenType.STRING) and self._prev:
+            output = exp.to_identifier(self._prev.text, quoted=True)
+            if output:
+                output.update_positions(self._prev)
+            return output
+        return None
+
+    @final
+    def _try_parse(self, parse_method: t.Callable[..., t.Any], retreat: bool = False) -> t.Any:
+        index = self._index
+        error_level = self.error_level
+
+        self.error_level = ErrorLevel.IMMEDIATE
+        try:
+            this = parse_method()
+        except ParseError:
+            this = None
+        finally:
+            if not this or retreat:
+                self._retreat(index)
+            self.error_level = error_level
+
+        return this
+
+    @final
+    def _binary_expression(
+        self,
+        exp_class: t.Type[exp.Expression],
+        this: t.Optional[exp.Expression],
+        comments: t.Optional[t.List[str]],
+        expression: t.Optional[exp.Expression],
+    ) -> exp.Expression:
+        instance = exp_class(this=this, expression=expression)
+        if comments:
+            instance.add_comments(comments)
+        else:
+            self._add_comments(instance)
+        if self.error_level != ErrorLevel.IGNORE:
+            for error_message in instance.error_messages():
+                self.raise_error(error_message)
+        return instance
+
+    @final
+    def _parse_tokens(
+        self, parse_method: t.Callable, expressions: t.Dict
+    ) -> t.Optional[exp.Expression]:
+        this = parse_method()
+
+        while self._match_set(expressions):
+            prev = self._prev
+            assert prev is not None
+            this = self._binary_expression(
+                expressions[prev.token_type],
+                this,
+                self._prev_comments,
+                parse_method(),
+            )
+
+        return this
+
     # Autofilled
-    SHOW_TRIE: t.Dict = {}
-    SET_TRIE: t.Dict = {}
+    SHOW_TRIE: t.ClassVar[t.Dict] = {}
+    SET_TRIE: t.ClassVar[t.Dict] = {}
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls.SHOW_TRIE = new_trie(key.split(" ") for key in cls.SHOW_PARSERS)  # type: ignore[misc]
+        cls.SET_TRIE = new_trie(key.split(" ") for key in cls.SET_PARSERS)  # type: ignore[misc]
 
     def __init__(
         self,
@@ -1719,12 +3422,12 @@ class Parser(metaclass=_Parser):
         max_errors: int = 3,
         dialect: DialectType = None,
     ):
-        from sqlglot.dialects import Dialect
+        import sqlglot.dialects.dialect as _dialect_mod
 
         self.error_level = error_level or ErrorLevel.IMMEDIATE
         self.error_message_context = error_message_context
         self.max_errors = max_errors
-        self.dialect = Dialect.get_or_raise(dialect)
+        self.dialect = _dialect_mod.Dialect.get_or_raise(dialect)
         self.reset()
 
     def reset(self):
@@ -1841,33 +3544,7 @@ class Parser(metaclass=_Parser):
                 errors=merge_errors(self.errors),
             )
 
-    def raise_error(self, message: str, token: t.Optional[Token] = None) -> None:
-        """
-        Appends an error in the list of recorded errors or raises it, depending on the chosen
-        error level setting.
-        """
-        token = token or self._curr or self._prev or Token.string("")
-        formatted_sql, start_context, highlight, end_context = highlight_sql(
-            sql=self.sql,
-            positions=[(token.start, token.end)],
-            context_length=self.error_message_context,
-        )
-        formatted_message = f"{message}. Line {token.line}, Col: {token.col}.\n  {formatted_sql}"
-
-        error = ParseError.new(
-            formatted_message,
-            description=message,
-            line=token.line,
-            col=token.col,
-            start_context=start_context,
-            highlight=highlight,
-            end_context=end_context,
-        )
-
-        if self.error_level == ErrorLevel.IMMEDIATE:
-            raise error
-
-        self.errors.append(error)
+    # raise_error is inherited from ParserCore
 
     def expression(
         self,
@@ -1895,10 +3572,7 @@ class Parser(metaclass=_Parser):
         instance.add_comments(comments) if comments else self._add_comments(instance)
         return self.validate_expression(instance)
 
-    def _add_comments(self, expression: t.Optional[exp.Expression]) -> None:
-        if expression and self._prev_comments:
-            expression.add_comments(self._prev_comments)
-            self._prev_comments = None
+    # _add_comments is inherited from ParserCore
 
     def validate_expression(self, expression: E, args: t.Optional[t.List] = None) -> E:
         """
@@ -1917,27 +3591,7 @@ class Parser(metaclass=_Parser):
 
         return expression
 
-    def _find_sql(self, start: Token, end: Token) -> str:
-        return self.sql[start.start : end.end + 1]
-
-    def _is_connected(self) -> bool:
-        return self._prev and self._curr and self._prev.end + 1 == self._curr.start
-
-    def _advance(self, times: int = 1) -> None:
-        self._index += times
-        self._curr = seq_get(self._tokens, self._index)
-        self._next = seq_get(self._tokens, self._index + 1)
-
-        if self._index > 0:
-            self._prev = self._tokens[self._index - 1]
-            self._prev_comments = self._prev.comments
-        else:
-            self._prev = None
-            self._prev_comments = None
-
-    def _retreat(self, index: int) -> None:
-        if index != self._index:
-            self._advance(index - self._index)
+    # _find_sql, _is_connected, _advance, _retreat are inherited from ParserCore
 
     def _warn_unsupported(self) -> None:
         if len(self._tokens) <= 1:
@@ -1960,26 +3614,7 @@ class Parser(metaclass=_Parser):
             expression=self._parse_string(),
         )
 
-    def _try_parse(self, parse_method: t.Callable[[], T], retreat: bool = False) -> t.Optional[T]:
-        """
-        Attemps to backtrack if a parse function that contains a try/catch internally raises an error.
-        This behavior can be different depending on the uset-set ErrorLevel, so _try_parse aims to
-        solve this by setting & resetting the parser state accordingly
-        """
-        index = self._index
-        error_level = self.error_level
-
-        self.error_level = ErrorLevel.IMMEDIATE
-        try:
-            this = parse_method()
-        except ParseError:
-            this = None
-        finally:
-            if not this or retreat:
-                self._retreat(index)
-            self.error_level = error_level
-
-        return this
+    # _try_parse is inherited from ParserCore
 
     def _parse_comment(self, allow_exists: bool = True) -> exp.Expression:
         start = self._prev
@@ -2078,7 +3713,7 @@ class Parser(metaclass=_Parser):
         temporary = self._match(TokenType.TEMPORARY)
         materialized = self._match_text_seq("MATERIALIZED")
 
-        kind = self._match_set(self.CREATABLES) and self._prev.text.upper()
+        kind = self._prev.text.upper() if self._match_set(self.CREATABLES) else None
         if not kind:
             return self._parse_as_command(start)
 
@@ -2114,12 +3749,7 @@ class Parser(metaclass=_Parser):
             concurrently=concurrently,
         )
 
-    def _parse_exists(self, not_: bool = False) -> t.Optional[bool]:
-        return (
-            self._match_text_seq("IF")
-            and (not not_ or self._match(TokenType.NOT))
-            and self._match(TokenType.EXISTS)
-        )
+    # _parse_exists is inherited from ParserCore
 
     def _parse_create(self) -> exp.Create | exp.Command:
         # Note: this can't be None because we've matched a statement parser
@@ -2180,7 +3810,7 @@ class Parser(metaclass=_Parser):
             # exp.Properties.Location.POST_SCHEMA ("schema" here is the UDF's type signature)
             extend_props(self._parse_properties())
 
-            expression = self._match(TokenType.ALIAS) and self._parse_heredoc()
+            expression = self._parse_heredoc() if self._match(TokenType.ALIAS) else None
             extend_props(self._parse_properties())
 
             if not expression:
@@ -2355,8 +3985,8 @@ class Parser(metaclass=_Parser):
             "dual": self._match_text_seq("DUAL"),
             "before": self._match_text_seq("BEFORE"),
             "default": self._match_text_seq("DEFAULT"),
-            "local": (self._match_text_seq("LOCAL") and "LOCAL")
-            or (self._match_text_seq("NOT", "LOCAL") and "NOT LOCAL"),
+            "local": ("LOCAL" if self._match_text_seq("LOCAL") else None)
+            or ("NOT LOCAL" if self._match_text_seq("NOT", "LOCAL") else None),
             "after": self._match_text_seq("AFTER"),
             "minimum": self._match_texts(("MIN", "MINIMUM")),
             "maximum": self._match_texts(("MAX", "MAXIMUM")),
@@ -2387,7 +4017,7 @@ class Parser(metaclass=_Parser):
         if self._match_text_seq("SQL", "SECURITY"):
             return self.expression(
                 exp.SqlSecurityProperty,
-                this=self._match_texts(("DEFINER", "INVOKER")) and self._prev.text.upper(),
+                this=self._prev.text.upper() if self._match_texts(("DEFINER", "INVOKER")) else None,
             )
 
         index = self._index
@@ -2626,7 +4256,7 @@ class Parser(metaclass=_Parser):
 
         user = self._parse_id_var()
         self._match(TokenType.PARAMETER)
-        host = self._parse_id_var() or (self._match(TokenType.MOD) and self._prev.text)
+        host = self._parse_id_var() or (self._prev.text if self._match(TokenType.MOD) else None)
 
         if not user or not host:
             return None
@@ -2986,8 +4616,8 @@ class Parser(metaclass=_Parser):
         return self.expression(exp.ReturnsProperty, this=value, is_table=is_table, null=null)
 
     def _parse_describe(self) -> exp.Describe:
-        kind = self._match_set(self.CREATABLES) and self._prev.text
-        style = self._match_texts(self.DESCRIBE_STYLES) and self._prev.text.upper()
+        kind = self._prev.text if self._match_set(self.CREATABLES) else None
+        style = self._prev.text.upper() if self._match_texts(self.DESCRIBE_STYLES) else None
         if self._match(TokenType.DOT):
             style = None
             self._retreat(self._index - 2)
@@ -3075,7 +4705,9 @@ class Parser(metaclass=_Parser):
                 return self._parse_multitable_inserts(comments)
 
             if self._match(TokenType.OR):
-                alternative = self._match_texts(self.INSERT_ALTERNATIVES) and self._prev.text
+                alternative = (
+                    self._prev.text if self._match_texts(self.INSERT_ALTERNATIVES) else None
+                )
 
             self._match(TokenType.INTO)
             comments += ensure_list(self._prev_comments)
@@ -3092,13 +4724,14 @@ class Parser(metaclass=_Parser):
             hint=hint,
             is_function=is_function,
             this=this,
-            stored=self._match_text_seq("STORED") and self._parse_stored(),
+            stored=self._parse_stored() if self._match_text_seq("STORED") else None,
             by_name=self._match_text_seq("BY", "NAME"),
             exists=self._parse_exists(),
-            where=self._match_pair(TokenType.REPLACE, TokenType.WHERE)
-            and self._parse_disjunction(),
-            partition=self._match(TokenType.PARTITION_BY) and self._parse_partitioned_by(),
-            settings=self._match_text_seq("SETTINGS") and self._parse_settings_property(),
+            where=self._parse_disjunction()
+            if self._match_pair(TokenType.REPLACE, TokenType.WHERE)
+            else None,
+            partition=self._parse_partitioned_by() if self._match(TokenType.PARTITION_BY) else None,
+            settings=self._parse_settings_property() if self._match_text_seq("SETTINGS") else None,
             default=self._match_text_seq("DEFAULT", "VALUES"),
             expression=self._parse_derived_table_values() or self._parse_ddl_select(),
             conflict=self._parse_on_conflict(),
@@ -3106,7 +4739,7 @@ class Parser(metaclass=_Parser):
             overwrite=overwrite,
             alternative=alternative,
             ignore=ignore,
-            source=self._match(TokenType.TABLE) and self._parse_table(),
+            source=self._parse_table() if self._match(TokenType.TABLE) else None,
         )
 
     def _parse_insert_table(self) -> t.Optional[exp.Expression]:
@@ -3167,7 +4800,7 @@ class Parser(metaclass=_Parser):
         return self.expression(
             exp.Returning,
             expressions=self._parse_csv(self._parse_expression),
-            into=self._match(TokenType.INTO) and self._parse_table_part(),
+            into=self._parse_table_part() if self._match(TokenType.INTO) else None,
         )
 
     def _parse_row(self) -> t.Optional[exp.RowFormatSerdeProperty | exp.RowFormatDelimitedProperty]:
@@ -3177,7 +4810,7 @@ class Parser(metaclass=_Parser):
 
     def _parse_serde_properties(self, with_: bool = False) -> t.Optional[exp.SerdeProperties]:
         index = self._index
-        with_ = with_ or self._match_text_seq("WITH")
+        with_ = with_ or self._match_text_seq("WITH") or False
 
         if not self._match(TokenType.SERDE_PROPERTIES):
             self._retreat(index)
@@ -3237,8 +4870,8 @@ class Parser(metaclass=_Parser):
                 overwrite=overwrite,
                 inpath=inpath,
                 partition=self._parse_partition(),
-                input_format=self._match_text_seq("INPUTFORMAT") and self._parse_string(),
-                serde=self._match_text_seq("SERDE") and self._parse_string(),
+                input_format=self._parse_string() if self._match_text_seq("INPUTFORMAT") else None,
+                serde=self._parse_string() if self._match_text_seq("SERDE") else None,
             )
         return self._parse_as_command(self._prev)
 
@@ -3254,10 +4887,13 @@ class Parser(metaclass=_Parser):
         return self.expression(
             exp.Delete,
             tables=tables,
-            this=self._match(TokenType.FROM) and self._parse_table(joins=True),
-            using=self._match(TokenType.USING)
-            and self._parse_csv(lambda: self._parse_table(joins=True)),
-            cluster=self._match(TokenType.ON) and self._parse_on_property(),
+            this=self._parse_table(joins=True) if self._match(TokenType.FROM) else None,
+            using=(
+                self._parse_csv(lambda: self._parse_table(joins=True))
+                if self._match(TokenType.USING)
+                else None
+            ),
+            cluster=self._parse_on_property() if self._match(TokenType.ON) else None,
             where=self._parse_where(),
             returning=returning or self._parse_returning(),
             order=self._parse_order(),
@@ -3438,9 +5074,9 @@ class Parser(metaclass=_Parser):
             while isinstance(this, exp.Subquery) and this.is_wrapper:
                 this = this.this
 
-            if "with_" in this.arg_types:
+            if this and "with_" in this.arg_types:
                 this.set("with_", cte)
-            else:
+            elif this:
                 self.raise_error(f"{this.key} does not support CTE")
                 this = cte
 
@@ -3460,15 +5096,14 @@ class Parser(metaclass=_Parser):
 
             if self._next and not self._next.token_type == TokenType.DOT:
                 all_ = self._match(TokenType.ALL)
-                distinct = self._match_set(self.DISTINCT_TOKENS)
+                distinct: t.Any = self._match_set(self.DISTINCT_TOKENS)
             else:
                 all_, distinct = None, None
 
-            kind = (
-                self._match(TokenType.ALIAS)
-                and self._match_texts(("STRUCT", "VALUE"))
-                and self._prev.text.upper()
-            )
+            if self._match(TokenType.ALIAS) and self._match_texts(("STRUCT", "VALUE")):
+                kind = self._prev.text.upper()
+            else:
+                kind = None
 
             if distinct:
                 distinct = self.expression(
@@ -3534,7 +5169,9 @@ class Parser(metaclass=_Parser):
     def _parse_recursive_with_search(self) -> t.Optional[exp.RecursiveWithSearch]:
         self._match_text_seq("SEARCH")
 
-        kind = self._match_texts(self.RECURSIVE_CTE_SEARCH_KIND) and self._prev.text.upper()
+        kind = (
+            self._prev.text.upper() if self._match_texts(self.RECURSIVE_CTE_SEARCH_KIND) else None
+        )
 
         if not kind:
             return None
@@ -3545,8 +5182,8 @@ class Parser(metaclass=_Parser):
             exp.RecursiveWithSearch,
             kind=kind,
             this=self._parse_id_var(),
-            expression=self._match_text_seq("SET") and self._parse_id_var(),
-            using=self._match_text_seq("USING") and self._parse_id_var(),
+            expression=self._parse_id_var() if self._match_text_seq("SET") else None,
+            using=self._parse_id_var() if self._match_text_seq("USING") else None,
         )
 
     def _parse_with(self, skip_with_token: bool = False) -> t.Optional[exp.With]:
@@ -3556,7 +5193,7 @@ class Parser(metaclass=_Parser):
         comments = self._prev_comments
         recursive = self._match(TokenType.RECURSIVE)
 
-        last_comments = None
+        last_comments: t.Optional[t.List[str]] = None
         expressions = []
         while True:
             cte = self._parse_cte()
@@ -3631,7 +5268,7 @@ class Parser(metaclass=_Parser):
         if self._can_parse_limit_or_offset():
             return None
 
-        any_token = self._match(TokenType.ALIAS)
+        any_token = self._match(TokenType.ALIAS) or False
         alias = (
             self._parse_id_var(any_token=any_token, tokens=alias_tokens or self.TABLE_ALIAS_TOKENS)
             or self._parse_string_as_identifier()
@@ -3811,7 +5448,9 @@ class Parser(metaclass=_Parser):
     def _parse_match_recognize_measure(self) -> exp.MatchRecognizeMeasure:
         return self.expression(
             exp.MatchRecognizeMeasure,
-            window_frame=self._match_texts(("FINAL", "RUNNING")) and self._prev.text.upper(),
+            window_frame=self._prev.text.upper()
+            if self._match_texts(("FINAL", "RUNNING"))
+            else None,
             this=self._parse_expression(),
         )
 
@@ -3904,18 +5543,21 @@ class Parser(metaclass=_Parser):
         )
 
     def _parse_lateral(self) -> t.Optional[exp.Lateral]:
-        cross_apply = self._match_pair(TokenType.CROSS, TokenType.APPLY)
-        if not cross_apply and self._match_pair(TokenType.OUTER, TokenType.APPLY):
-            cross_apply = False
-
-        if cross_apply is not None:
+        if self._match_pair(TokenType.CROSS, TokenType.APPLY):
             this = self._parse_select(table=True)
             view = None
             outer = None
+            cross_apply = True
+        elif self._match_pair(TokenType.OUTER, TokenType.APPLY):
+            this = self._parse_select(table=True)
+            view = None
+            outer = None
+            cross_apply = False
         elif self._match(TokenType.LATERAL):
             this = self._parse_select(table=True)
             view = self._match(TokenType.VIEW)
             outer = self._match(TokenType.OUTER)
+            cross_apply = None
         else:
             return None
 
@@ -4097,7 +5739,7 @@ class Parser(metaclass=_Parser):
 
         include = self._parse_wrapped_id_vars() if self._match_text_seq("INCLUDE") else None
         partition_by = self._parse_partition_by()
-        with_storage = self._match(TokenType.WITH) and self._parse_wrapped_properties()
+        with_storage = self._parse_wrapped_properties() if self._match(TokenType.WITH) else None
         tablespace = (
             self._parse_var(any_token=True)
             if self._match_text_seq("USING", "INDEX", "TABLESPACE")
@@ -4191,8 +5833,8 @@ class Parser(metaclass=_Parser):
     def _parse_table_parts(
         self, schema: bool = False, is_db_reference: bool = False, wildcard: bool = False
     ) -> exp.Table:
-        catalog = None
-        db = None
+        catalog: t.Optional[exp.Expression | str] = None
+        db: t.Optional[exp.Expression | str] = None
         table: t.Optional[exp.Expression | str] = self._parse_table_part(schema=schema)
 
         while self._match(TokenType.DOT):
@@ -4288,10 +5930,12 @@ class Parser(metaclass=_Parser):
         bracket = parse_bracket and self._parse_bracket(None)
         bracket = self.expression(exp.Table, this=bracket) if bracket else None
 
-        rows_from = self._match_text_seq("ROWS", "FROM") and self._parse_wrapped_csv(
-            self._parse_table
+        rows_from_list = (
+            self._parse_wrapped_csv(self._parse_table)
+            if self._match_text_seq("ROWS", "FROM")
+            else None
         )
-        rows_from = self.expression(exp.Table, rows_from=rows_from) if rows_from else None
+        rows_from = self.expression(exp.Table, rows_from=rows_from_list) if rows_from_list else None
 
         only = self._match(TokenType.ONLY)
 
@@ -4399,7 +6043,7 @@ class Parser(metaclass=_Parser):
                 and self._match_texts(self.HISTORICAL_DATA_KIND)
                 and self._prev.text.upper()
             )
-            expression = self._match(TokenType.FARROW) and self._parse_bitwise()
+            expression = self._parse_bitwise() if self._match(TokenType.FARROW) else None
 
             if expression:
                 self._match_r_paren()
@@ -4432,7 +6076,7 @@ class Parser(metaclass=_Parser):
         self._advance()
 
         expressions = self._parse_wrapped_csv(self._parse_equality)
-        offset = self._match_pair(TokenType.WITH, TokenType.ORDINALITY)
+        offset: t.Any = self._match_pair(TokenType.WITH, TokenType.ORDINALITY)
 
         alias = self._parse_table_alias() if with_alias else None
 
@@ -4519,7 +6163,7 @@ class Parser(metaclass=_Parser):
 
         if self._match(TokenType.L_PAREN):
             method = self._parse_var(upper=True)
-            seed = self._match(TokenType.COMMA) and self._parse_number()
+            seed = self._parse_number() if self._match(TokenType.COMMA) else None
             self._match_r_paren()
         elif self._match_texts(("SEED", "REPEATABLE")):
             seed = self._parse_wrapped(self._parse_number)
@@ -4551,8 +6195,10 @@ class Parser(metaclass=_Parser):
 
         return self.expression(
             exp.UnpivotColumns,
-            this=self._match_text_seq("NAME") and self._parse_column(),
-            expressions=self._match_text_seq("VALUE") and self._parse_csv(self._parse_column),
+            this=self._parse_column() if self._match_text_seq("NAME") else None,
+            expressions=self._parse_csv(self._parse_column)
+            if self._match_text_seq("VALUE")
+            else None,
         )
 
     # https://duckdb.org/docs/sql/statements/pivot
@@ -4570,10 +6216,12 @@ class Parser(metaclass=_Parser):
             return this
 
         this = self._parse_table()
-        expressions = self._match(TokenType.ON) and self._parse_csv(_parse_on)
+        expressions = self._parse_csv(_parse_on) if self._match(TokenType.ON) else None
         into = self._parse_unpivot_columns()
-        using = self._match(TokenType.USING) and self._parse_csv(
-            lambda: self._parse_alias(self._parse_column())
+        using = (
+            self._parse_csv(lambda: self._parse_alias(self._parse_column()))
+            if self._match(TokenType.USING)
+            else None
         )
         group = self._parse_group()
 
@@ -4665,8 +6313,10 @@ class Parser(metaclass=_Parser):
                 break
             fields.append(field)
 
-        default_on_null = self._match_text_seq("DEFAULT", "ON", "NULL") and self._parse_wrapped(
-            self._parse_bitwise
+        default_on_null = (
+            self._parse_wrapped(self._parse_bitwise)
+            if self._match_text_seq("DEFAULT", "ON", "NULL")
+            else None
         )
 
         group = self._parse_group()
@@ -4771,7 +6421,7 @@ class Parser(metaclass=_Parser):
             )
 
             before_with_index = self._index
-            with_prefix = self._match(TokenType.WITH)
+            with_prefix = self._match(TokenType.WITH) or False
 
             if cube_or_rollup := self._parse_cube_or_rollup(with_prefix=with_prefix):
                 key = "rollup" if isinstance(cube_or_rollup, exp.Rollup) else "cube"
@@ -4790,7 +6440,7 @@ class Parser(metaclass=_Parser):
 
         return self.expression(exp.Group, comments=comments, **elements)  # type: ignore
 
-    def _parse_cube_or_rollup(self, with_prefix: bool = False) -> t.Optional[exp.Cube | exp.Rollup]:
+    def _parse_cube_or_rollup(self, with_prefix: bool = False) -> t.Optional[exp.Expression]:
         if self._match(TokenType.CUBE):
             kind: t.Type[exp.Cube | exp.Rollup] = exp.Cube
         elif self._match(TokenType.ROLLUP):
@@ -4825,9 +6475,7 @@ class Parser(metaclass=_Parser):
         return self.expression(exp.Qualify, this=self._parse_disjunction())
 
     def _parse_connect_with_prior(self) -> t.Optional[exp.Expression]:
-        self.NO_PAREN_FUNCTION_PARSERS["PRIOR"] = lambda self: self.expression(
-            exp.Prior, this=self._parse_bitwise()
-        )
+        self.NO_PAREN_FUNCTION_PARSERS["PRIOR"] = _noparen_prior
         connect = self._parse_disjunction()
         self.NO_PAREN_FUNCTION_PARSERS.pop("PRIOR")
         return connect
@@ -4894,7 +6542,14 @@ class Parser(metaclass=_Parser):
             this = exp.var("ALL")
 
         asc = self._match(TokenType.ASC)
-        desc = self._match(TokenType.DESC) or (asc and False)
+        desc_matched = self._match(TokenType.DESC)
+        # desc: True = DESC, False = explicit ASC, None = not specified
+        if desc_matched:
+            desc = True
+        elif asc:
+            desc = False
+        else:
+            desc = None
 
         is_nulls_first = self._match_text_seq("NULLS", "FIRST")
         is_nulls_last = self._match_text_seq("NULLS", "LAST")
@@ -4915,9 +6570,9 @@ class Parser(metaclass=_Parser):
         if self._match_text_seq("WITH", "FILL"):
             with_fill = self.expression(
                 exp.WithFill,
-                from_=self._match(TokenType.FROM) and self._parse_bitwise(),
-                to=self._match_text_seq("TO") and self._parse_bitwise(),
-                step=self._match_text_seq("STEP") and self._parse_bitwise(),
+                from_=self._parse_bitwise() if self._match(TokenType.FROM) else None,
+                to=self._parse_bitwise() if self._match_text_seq("TO") else None,
+                step=self._parse_bitwise() if self._match_text_seq("STEP") else None,
                 interpolate=self._parse_interpolate(),
             )
         else:
@@ -4985,8 +6640,11 @@ class Parser(metaclass=_Parser):
             return limit_exp
 
         if self._match(TokenType.FETCH):
-            direction = self._match_set((TokenType.FIRST, TokenType.NEXT))
-            direction = self._prev.text.upper() if direction else "FIRST"
+            direction = (
+                self._prev.text.upper()
+                if self._match_set((TokenType.FIRST, TokenType.NEXT))
+                else "FIRST"
+            )
 
             count = self._parse_field(tokens=self.FETCH_TOKENS)
 
@@ -5028,7 +6686,7 @@ class Parser(metaclass=_Parser):
         return result
 
     def _parse_limit_by(self) -> t.Optional[t.List[exp.Expression]]:
-        return self._match_text_seq("BY") and self._parse_csv(self._parse_bitwise)
+        return self._parse_csv(self._parse_bitwise) if self._match_text_seq("BY") else None
 
     def _parse_locks(self) -> t.List[exp.Lock]:
         locks = []
@@ -5224,7 +6882,9 @@ class Parser(metaclass=_Parser):
             return self.expression(klass, this=this, expression=self._parse_bitwise())
 
         if self._match(TokenType.JSON):
-            kind = self._match_texts(self.IS_JSON_PREDICATE_KIND) and self._prev.text.upper()
+            kind = (
+                self._prev.text.upper() if self._match_texts(self.IS_JSON_PREDICATE_KIND) else None
+            )
 
             if self._match_text_seq("WITH"):
                 _with = True
@@ -5401,10 +7061,11 @@ class Parser(metaclass=_Parser):
 
         while True:
             if self._match_set(self.BITWISE):
-                this = self.expression(
+                this = self._binary_expression(
                     self.BITWISE[self._prev.token_type],
-                    this=this,
-                    expression=self._parse_term(),
+                    this,
+                    self._prev_comments,
+                    self._parse_term(),
                 )
             elif self.dialect.DPIPE_IS_STRING_CONCAT and self._match(TokenType.DPIPE):
                 this = self.expression(
@@ -5418,12 +7079,12 @@ class Parser(metaclass=_Parser):
                     exp.Coalesce, this=this, expressions=ensure_list(self._parse_term())
                 )
             elif self._match_pair(TokenType.LT, TokenType.LT):
-                this = self.expression(
-                    exp.BitwiseLeftShift, this=this, expression=self._parse_term()
+                this = self._binary_expression(
+                    exp.BitwiseLeftShift, this, self._prev_comments, self._parse_term()
                 )
             elif self._match_pair(TokenType.GT, TokenType.GT):
-                this = self.expression(
-                    exp.BitwiseRightShift, this=this, expression=self._parse_term()
+                this = self._binary_expression(
+                    exp.BitwiseRightShift, this, self._prev_comments, self._parse_term()
                 )
             else:
                 break
@@ -5438,7 +7099,7 @@ class Parser(metaclass=_Parser):
             comments = self._prev_comments
             expression = self._parse_factor()
 
-            this = self.expression(klass, this=this, comments=comments, expression=expression)
+            this = self._binary_expression(klass, this, comments, expression)
 
             if isinstance(this, exp.Collate):
                 expr = this.expression
@@ -5465,7 +7126,7 @@ class Parser(metaclass=_Parser):
                 self._retreat(self._index - 1)
                 return this
 
-            this = self.expression(klass, this=this, comments=comments, expression=expression)
+            this = self._binary_expression(klass, this, comments, expression)
 
             if isinstance(this, exp.Div):
                 this.set("typed", self.dialect.TYPED_DIVISION)
@@ -6117,7 +7778,7 @@ class Parser(metaclass=_Parser):
         prev = self._prev
         token = self._curr
         token_type = self._curr.token_type
-        this = self._curr.text
+        this: t.Any = self._curr.text
         upper = this.upper()
 
         parser = self.NO_PAREN_FUNCTION_PARSERS.get(upper)
@@ -6184,11 +7845,18 @@ class Parser(metaclass=_Parser):
 
             if known_function:
                 func_builder = t.cast(t.Callable, function)
+                code = getattr(func_builder, "__code__", None)
+                takes_dialect = func_builder in _DIALECT_AWARE_FUNCTIONS or (
+                    code is not None and "dialect" in code.co_varnames
+                )
 
-                if "dialect" in func_builder.__code__.co_varnames:
+                if takes_dialect:
                     func = func_builder(args, dialect=self.dialect)
                 else:
-                    func = func_builder(args)
+                    try:
+                        func = func_builder(args)
+                    except TypeError:
+                        func = func_builder(args, dialect=self.dialect)
 
                 func = self.validate_expression(func, args)
                 if self.dialect.PRESERVE_ORIGINAL_NAMES:
@@ -6516,7 +8184,7 @@ class Parser(metaclass=_Parser):
         return None
 
     def _parse_column_constraint(self) -> t.Optional[exp.Expression]:
-        this = self._match(TokenType.CONSTRAINT) and self._parse_id_var()
+        this = self._parse_id_var() if self._match(TokenType.CONSTRAINT) else None
 
         procedure_option_follows = (
             self._match(TokenType.WITH, advance=False)
@@ -6583,7 +8251,9 @@ class Parser(metaclass=_Parser):
             exp.UniqueColumnConstraint,
             nulls=self._match_text_seq("NULLS", "NOT", "DISTINCT"),
             this=self._parse_schema(self._parse_unique_key()),
-            index_type=self._match(TokenType.USING) and self._advance_any() and self._prev.text,
+            index_type=(self._prev.text if self._advance_any() else None)
+            if self._match(TokenType.USING)
+            else None,
             on_conflict=self._parse_on_conflict(),
             options=self._parse_key_constraint_options(),
         )
@@ -6626,7 +8296,7 @@ class Parser(metaclass=_Parser):
         if match and not self._match(TokenType.REFERENCES):
             return None
 
-        expressions = None
+        expressions: t.Optional[t.List[exp.Expression]] = None
         this = self._parse_table(schema=True)
         options = self._parse_key_constraint_options()
         return self.expression(exp.Reference, this=this, expressions=expressions, options=options)
@@ -6686,10 +8356,10 @@ class Parser(metaclass=_Parser):
         in_props: bool = False,
         named_primary_key: bool = False,
     ) -> exp.PrimaryKeyColumnConstraint | exp.PrimaryKey:
-        desc = (
-            self._match_set((TokenType.ASC, TokenType.DESC))
-            and self._prev.token_type == TokenType.DESC
-        )
+        if self._match_set((TokenType.ASC, TokenType.DESC)):
+            desc = self._prev.token_type == TokenType.DESC
+        else:
+            desc = None
 
         this = None
         if (
@@ -6877,7 +8547,7 @@ class Parser(metaclass=_Parser):
         return self.expression(
             exp.NextValueFor,
             this=self._parse_column(),
-            order=self._match(TokenType.OVER) and self._parse_wrapped(self._parse_order),
+            order=self._parse_wrapped(self._parse_order) if self._match(TokenType.OVER) else None,
         )
 
     def _parse_extract(self) -> exp.Extract | exp.Anonymous:
@@ -6905,7 +8575,7 @@ class Parser(metaclass=_Parser):
         return self.expression(
             exp.Chr,
             expressions=self._parse_csv(self._parse_assignment),
-            charset=self._match(TokenType.USING) and self._parse_var(),
+            charset=self._parse_var() if self._match(TokenType.USING) else None,
         )
 
     def _parse_cast(self, strict: bool, safe: t.Optional[bool] = None) -> exp.Expression:
@@ -6920,8 +8590,8 @@ class Parser(metaclass=_Parser):
         fmt = None
         to = self._parse_types()
 
-        default = self._match(TokenType.DEFAULT)
-        if default:
+        default = None
+        if self._match(TokenType.DEFAULT):
             default = self._parse_bitwise()
             self._match_text_seq("ON", "CONVERSION", "ERROR")
 
@@ -7046,7 +8716,9 @@ class Parser(metaclass=_Parser):
         return self.expression(
             exp.XMLElement,
             this=this,
-            expressions=self._match(TokenType.COMMA) and self._parse_csv(self._parse_bitwise),
+            expressions=self._parse_csv(self._parse_bitwise)
+            if self._match(TokenType.COMMA)
+            else None,
             evalname=evalname,
         )
 
@@ -7181,10 +8853,12 @@ class Parser(metaclass=_Parser):
 
         self._match_text_seq("KEYS")
 
-        return_type = self._match_text_seq("RETURNING") and self._parse_format_json(
-            self._parse_type()
+        return_type = (
+            self._parse_format_json(self._parse_type())
+            if self._match_text_seq("RETURNING")
+            else None
         )
-        encoding = self._match_text_seq("ENCODING") and self._parse_var()
+        encoding = self._parse_var() if self._match_text_seq("ENCODING") else None
 
         return self.expression(
             exp.JSONObjectAgg if agg else exp.JSONObject,
@@ -7208,8 +8882,8 @@ class Parser(metaclass=_Parser):
             kind = None
             nested = True
 
-        path = self._match_text_seq("PATH") and self._parse_string()
-        nested_schema = nested and self._parse_json_schema()
+        path = self._parse_string() if self._match_text_seq("PATH") else None
+        nested_schema = self._parse_json_schema() if nested else None
 
         return self.expression(
             exp.JSONColumnDef,
@@ -7229,7 +8903,7 @@ class Parser(metaclass=_Parser):
 
     def _parse_json_table(self) -> exp.JSONTable:
         this = self._parse_format_json(self._parse_bitwise())
-        path = self._match(TokenType.COMMA) and self._parse_string()
+        path = self._parse_string() if self._match(TokenType.COMMA) else None
         error_handling = self._parse_on_handling("ERROR", "ERROR", "NULL")
         empty_handling = self._parse_on_handling("EMPTY", "ERROR", "NULL")
         schema = self._parse_json_schema()
@@ -7275,7 +8949,7 @@ class Parser(metaclass=_Parser):
     # https://learn.microsoft.com/en-us/sql/t-sql/functions/openjson-transact-sql?view=sql-server-ver16
     def _parse_open_json(self) -> exp.OpenJSON:
         this = self._parse_bitwise()
-        path = self._match(TokenType.COMMA) and self._parse_string()
+        path = self._parse_string() if self._match(TokenType.COMMA) else None
 
         def _parse_open_json_column_def() -> exp.OpenJSONColumnDef:
             this = self._parse_field(any_token=True)
@@ -7370,7 +9044,7 @@ class Parser(metaclass=_Parser):
         )
 
     def _parse_window_clause(self) -> t.Optional[t.List[exp.Expression]]:
-        return self._match(TokenType.WINDOW) and self._parse_csv(self._parse_named_window)
+        return self._parse_csv(self._parse_named_window) if self._match(TokenType.WINDOW) else None
 
     def _parse_named_window(self) -> t.Optional[exp.Expression]:
         return self._parse_window(self._parse_id_var(), alias=True)
@@ -7459,12 +9133,15 @@ class Parser(metaclass=_Parser):
 
         window_alias = self._parse_id_var(any_token=False, tokens=self.WINDOW_ALIAS_TOKENS)
 
-        first = self._match(TokenType.FIRST)
-        if self._match_text_seq("LAST"):
+        if self._match(TokenType.FIRST):
+            first = True
+        elif self._match_text_seq("LAST"):
             first = False
+        else:
+            first = None
 
         partition, order = self._parse_partition_and_order()
-        kind = self._match_set((TokenType.ROWS, TokenType.RANGE)) and self._prev.text
+        kind = self._prev.text if self._match_set((TokenType.ROWS, TokenType.RANGE)) else None
 
         if kind:
             self._match(TokenType.BETWEEN)
@@ -7519,11 +9196,11 @@ class Parser(metaclass=_Parser):
 
         return {
             "value": (
-                (self._match_text_seq("UNBOUNDED") and "UNBOUNDED")
-                or (self._match_text_seq("CURRENT", "ROW") and "CURRENT ROW")
+                ("UNBOUNDED" if self._match_text_seq("UNBOUNDED") else None)
+                or ("CURRENT ROW" if self._match_text_seq("CURRENT", "ROW") else None)
                 or self._parse_bitwise()
             ),
-            "side": self._match_texts(self.WINDOW_SIDES) and self._prev.text,
+            "side": self._prev.text if self._match_texts(self.WINDOW_SIDES) else None,
         }
 
     def _parse_alias(
@@ -7535,7 +9212,7 @@ class Parser(metaclass=_Parser):
         if self._can_parse_limit_or_offset():
             return this
 
-        any_token = self._match(TokenType.ALIAS)
+        any_token = self._match(TokenType.ALIAS) or False
         comments = self._prev_comments or []
 
         if explicit and not any_token:
@@ -7585,11 +9262,7 @@ class Parser(metaclass=_Parser):
             return self.STRING_PARSERS[self._prev.token_type](self, self._prev)
         return self._parse_placeholder()
 
-    def _parse_string_as_identifier(self) -> t.Optional[exp.Identifier]:
-        output = exp.to_identifier(self._match(TokenType.STRING) and self._prev.text, quoted=True)
-        if output:
-            output.update_positions(self._prev)
-        return output
+    # _parse_string_as_identifier is inherited from ParserCore
 
     def _parse_number(self) -> t.Optional[exp.Expression]:
         if self._match_set(self.NUMERIC_PARSERS):
@@ -7667,53 +9340,14 @@ class Parser(metaclass=_Parser):
         expression = self._parse_alias(self._parse_disjunction(), explicit=True)
         return [expression] if expression else None
 
-    def _parse_csv(
-        self, parse_method: t.Callable, sep: TokenType = TokenType.COMMA
-    ) -> t.List[exp.Expression]:
-        parse_result = parse_method()
-        items = [parse_result] if parse_result is not None else []
+    # _parse_csv is inherited from ParserCore
 
-        while self._match(sep):
-            self._add_comments(parse_result)
-            parse_result = parse_method()
-            if parse_result is not None:
-                items.append(parse_result)
-
-        return items
-
-    def _parse_tokens(
-        self, parse_method: t.Callable, expressions: t.Dict
-    ) -> t.Optional[exp.Expression]:
-        this = parse_method()
-
-        while self._match_set(expressions):
-            this = self.expression(
-                expressions[self._prev.token_type],
-                this=this,
-                comments=self._prev_comments,
-                expression=parse_method(),
-            )
-
-        return this
+    # _parse_tokens is inherited from ParserCore
 
     def _parse_wrapped_id_vars(self, optional: bool = False) -> t.List[exp.Expression]:
         return self._parse_wrapped_csv(self._parse_id_var, optional=optional)
 
-    def _parse_wrapped_csv(
-        self, parse_method: t.Callable, sep: TokenType = TokenType.COMMA, optional: bool = False
-    ) -> t.List[exp.Expression]:
-        return self._parse_wrapped(
-            lambda: self._parse_csv(parse_method, sep=sep), optional=optional
-        )
-
-    def _parse_wrapped(self, parse_method: t.Callable, optional: bool = False) -> t.Any:
-        wrapped = self._match(TokenType.L_PAREN)
-        if not wrapped and not optional:
-            self.raise_error("Expecting (")
-        parse_result = parse_method()
-        if wrapped:
-            self._match_r_paren()
-        return parse_result
+    # _parse_wrapped_csv, _parse_wrapped are inherited from ParserCore
 
     def _parse_expressions(self) -> t.List[exp.Expression]:
         return self._parse_csv(self._parse_expression)
@@ -7821,7 +9455,7 @@ class Parser(metaclass=_Parser):
         return expression
 
     def _parse_drop_column(self) -> t.Optional[exp.Drop | exp.Command]:
-        drop = self._match(TokenType.DROP) and self._parse_drop()
+        drop = self._parse_drop() if self._match(TokenType.DROP) else None
         if drop and not isinstance(drop, exp.Command):
             drop.set("kind", drop.args.get("kind", "COLUMN"))
         return drop
@@ -7910,8 +9544,8 @@ class Parser(metaclass=_Parser):
             exp.AlterColumn,
             this=column,
             dtype=self._parse_types(),
-            collate=self._match(TokenType.COLLATE) and self._parse_term(),
-            using=self._match(TokenType.USING) and self._parse_disjunction(),
+            collate=self._parse_term() if self._match(TokenType.COLLATE) else None,
+            using=self._parse_disjunction() if self._match(TokenType.USING) else None,
         )
 
     def _parse_alter_diststyle(self) -> exp.AlterDistStyle:
@@ -7952,7 +9586,7 @@ class Parser(metaclass=_Parser):
             to = self._match_text_seq("TO")
             new_column = self._parse_column()
 
-            if old_column is None or to is None or new_column is None:
+            if old_column is None or not to or new_column is None:
                 return None
 
             return self.expression(exp.RenameColumn, this=old_column, to=new_column, exists=exists)
@@ -8242,8 +9876,8 @@ class Parser(metaclass=_Parser):
             exp.Merge,
             this=target,
             using=using,
-            on=self._match(TokenType.ON) and self._parse_disjunction(),
-            using_cond=self._match(TokenType.USING) and self._parse_using_identifiers(),
+            on=self._parse_disjunction() if self._match(TokenType.ON) else None,
+            using_cond=self._parse_using_identifiers() if self._match(TokenType.USING) else None,
             whens=self._parse_when_matched(),
             returning=self._parse_returning(),
         )
@@ -8273,7 +9907,7 @@ class Parser(metaclass=_Parser):
                         this=exp.var("ROW")
                         if self._match_text_seq("ROW")
                         else self._parse_value(values=False),
-                        expression=self._match_text_seq("VALUES") and self._parse_value(),
+                        expression=self._parse_value() if self._match_text_seq("VALUES") else None,
                     )
             elif self._match(TokenType.UPDATE):
                 expressions = self._parse_star()
@@ -8436,7 +10070,7 @@ class Parser(metaclass=_Parser):
     ) -> t.Optional[exp.Comprehension]:
         index = self._index
         expression = self._parse_column()
-        position = self._match(TokenType.COMMA) and self._parse_column()
+        position = self._parse_column() if self._match(TokenType.COMMA) else None
 
         if not self._match(TokenType.IN):
             self._retreat(index - 1)
@@ -8514,76 +10148,11 @@ class Parser(metaclass=_Parser):
         self._retreat(index)
         return None
 
-    def _match(self, token_type, advance=True, expression=None):
-        if not self._curr:
-            return None
+    # _match, _match_set, _match_pair are inherited from ParserCore
 
-        if self._curr.token_type == token_type:
-            if advance:
-                self._advance()
-            self._add_comments(expression)
-            return True
+    # _match_l_paren, _match_r_paren are inherited from ParserCore
 
-        return None
-
-    def _match_set(self, types, advance=True):
-        if not self._curr:
-            return None
-
-        if self._curr.token_type in types:
-            if advance:
-                self._advance()
-            return True
-
-        return None
-
-    def _match_pair(self, token_type_a, token_type_b, advance=True):
-        if not self._curr or not self._next:
-            return None
-
-        if self._curr.token_type == token_type_a and self._next.token_type == token_type_b:
-            if advance:
-                self._advance(2)
-            return True
-
-        return None
-
-    def _match_l_paren(self, expression: t.Optional[exp.Expression] = None) -> None:
-        if not self._match(TokenType.L_PAREN, expression=expression):
-            self.raise_error("Expecting (")
-
-    def _match_r_paren(self, expression: t.Optional[exp.Expression] = None) -> None:
-        if not self._match(TokenType.R_PAREN, expression=expression):
-            self.raise_error("Expecting )")
-
-    def _match_texts(self, texts, advance=True):
-        if (
-            self._curr
-            and self._curr.token_type != TokenType.STRING
-            and self._curr.text.upper() in texts
-        ):
-            if advance:
-                self._advance()
-            return True
-        return None
-
-    def _match_text_seq(self, *texts, advance=True):
-        index = self._index
-        for text in texts:
-            if (
-                self._curr
-                and self._curr.token_type != TokenType.STRING
-                and self._curr.text.upper() == text
-            ):
-                self._advance()
-            else:
-                self._retreat(index)
-                return None
-
-        if not advance:
-            self._retreat(index)
-
-        return True
+    # _match_texts, _match_text_seq are inherited from ParserCore
 
     def _replace_lambda(
         self, node: t.Optional[exp.Expression], expressions: t.List[exp.Expression]
@@ -8628,7 +10197,7 @@ class Parser(metaclass=_Parser):
             return self._parse_function()
 
         # Clickhouse supports TRUNCATE DATABASE as well
-        is_database = self._match(TokenType.DATABASE)
+        is_database = self._match(TokenType.DATABASE) or False
 
         self._match(TokenType.TABLE)
 
@@ -8733,7 +10302,8 @@ class Parser(metaclass=_Parser):
                 param.set("expression", self._parse_unquoted_field() or self._parse_bracket())
 
             options.append(param)
-            self._match(sep)
+            if sep:
+                self._match(sep)
 
         return options
 
@@ -8807,7 +10377,7 @@ class Parser(metaclass=_Parser):
         return self.expression(
             exp.Normalize,
             this=self._parse_bitwise(),
-            form=self._match(TokenType.COMMA) and self._parse_var(),
+            form=self._parse_var() if self._match(TokenType.COMMA) else None,
         )
 
     def _parse_ceil_floor(self, expr_type: t.Type[TCeilFloor]) -> TCeilFloor:
@@ -8817,7 +10387,9 @@ class Parser(metaclass=_Parser):
         decimals = seq_get(args, 1)
 
         return expr_type(
-            this=this, decimals=decimals, to=self._match_text_seq("TO") and self._parse_var()
+            this=this,
+            decimals=decimals,
+            to=self._parse_var() if self._match_text_seq("TO") else None,
         )
 
     def _parse_star_ops(self) -> t.Optional[exp.Expression]:
@@ -8855,7 +10427,7 @@ class Parser(metaclass=_Parser):
         return self.expression(exp.GrantPrivilege, this=this, expressions=expressions)
 
     def _parse_grant_principal(self) -> t.Optional[exp.GrantPrincipal]:
-        kind = self._match_texts(("ROLE", "GROUP")) and self._prev.text.upper()
+        kind = self._prev.text.upper() if self._match_texts(("ROLE", "GROUP")) else None
         principal = self._parse_id_var()
 
         if not principal:
@@ -8869,7 +10441,7 @@ class Parser(metaclass=_Parser):
         privileges = self._parse_csv(self._parse_grant_privilege)
 
         self._match(TokenType.ON)
-        kind = self._match_set(self.CREATABLES) and self._prev.text.upper()
+        kind = self._prev.text.upper() if self._match_set(self.CREATABLES) else None
 
         # Attempt to parse the securable e.g. MySQL allows names
         # such as "foo.*", "*.*" which are not easily parseable yet
@@ -9171,7 +10743,7 @@ class Parser(metaclass=_Parser):
             exp.DeclareItem,
             this=vars,
             kind=self._parse_types(),
-            default=self._match(TokenType.DEFAULT) and self._parse_bitwise(),
+            default=self._parse_bitwise() if self._match(TokenType.DEFAULT) else None,
         )
 
     def _parse_declare(self) -> exp.Declare | exp.Command:
@@ -9196,7 +10768,7 @@ class Parser(metaclass=_Parser):
         self._match(TokenType.COMMA)
         path = self._parse_bitwise()
 
-        returning = self._match(TokenType.RETURNING) and self._parse_type()
+        returning = self._parse_type() if self._match(TokenType.RETURNING) else None
 
         return self.expression(
             exp.JSONValue,
@@ -9277,3 +10849,7 @@ class Parser(metaclass=_Parser):
                 break
 
         return this
+
+
+Parser.SHOW_TRIE = new_trie(key.split(" ") for key in Parser.SHOW_PARSERS)  # type: ignore[misc]
+Parser.SET_TRIE = new_trie(key.split(" ") for key in Parser.SET_PARSERS)  # type: ignore[misc]

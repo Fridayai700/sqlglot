@@ -498,7 +498,7 @@ class Hive(Dialect):
             column_new = self._parse_field(any_token=True)
             dtype = self._parse_types(schema=True)
 
-            comment = self._match(TokenType.COMMENT) and self._parse_string()
+            comment = self._parse_string() if self._match(TokenType.COMMENT) else None
 
             if not this or not column_new or not dtype:
                 self.raise_error(

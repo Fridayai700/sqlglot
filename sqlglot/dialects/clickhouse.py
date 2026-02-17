@@ -701,7 +701,7 @@ class ClickHouse(Dialect):
                     exp.If,
                     this=this,
                     true=self._parse_assignment(),
-                    false=self._match(TokenType.COLON) and self._parse_assignment(),
+                    false=self._parse_assignment() if self._match(TokenType.COLON) else None,
                 )
 
             return this
@@ -756,7 +756,7 @@ class ClickHouse(Dialect):
 
         def _parse_global_in(self, this: t.Optional[exp.Expression]) -> exp.Not | exp.In:
             is_negated = self._match(TokenType.NOT)
-            this = self._match(TokenType.IN) and self._parse_in(this, is_global=True)
+            this = self._parse_in(this, is_global=True) if self._match(TokenType.IN) else None
             return self.expression(exp.Not, this=this) if is_negated else this
 
         def _parse_table(
@@ -949,11 +949,13 @@ class ClickHouse(Dialect):
             this = self._parse_id_var()
             expression = self._parse_assignment()
 
-            index_type = self._match_text_seq("TYPE") and (
-                self._parse_function() or self._parse_var()
+            index_type = (
+                (self._parse_function() or self._parse_var())
+                if self._match_text_seq("TYPE")
+                else None
             )
 
-            granularity = self._match_text_seq("GRANULARITY") and self._parse_term()
+            granularity = self._parse_term() if self._match_text_seq("GRANULARITY") else None
 
             return self.expression(
                 exp.IndexColumnConstraint,

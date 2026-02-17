@@ -6,9 +6,11 @@ try:
 
     ext_modules = mypycify(
         [
-            "sqlglot/tokenizer_core.py",
-            "sqlglot/trie.py",
-            "sqlglot/expressions_core.py",
+            "--config-file=mypyc_mypy.ini",
+            # "sqlglot/tokenizer_core.py",
+            # "sqlglot/trie.py",
+            "sqlglot/parser.py",
+            # "sqlglot/expressions_core.py",
         ]
     )
 except ImportError as e:

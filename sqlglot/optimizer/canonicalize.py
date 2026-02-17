@@ -179,9 +179,9 @@ def _coerce_date(
             target_type = a_type
 
         if target_type != a_type:
-            _replace_cast(a, target_type)
+            _replace_cast(a, target_type)  # type: ignore[arg-type]
 
-        _replace_cast(b, target_type)
+        _replace_cast(b, target_type)  # type: ignore[arg-type]
 
 
 def _coerce_timeunit_arg(arg: exp.Expression, unit: t.Optional[exp.Expression]) -> exp.Expression:

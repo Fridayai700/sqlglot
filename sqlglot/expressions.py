@@ -297,7 +297,7 @@ class Expression(metaclass=_Expression):
                     for kv in "".join(meta).split(","):
                         k, *v = kv.split("=")
                         value = v[0].strip() if v else True
-                        self.meta[k.strip()] = to_bool(value)
+                        self.meta[k.strip()] = to_bool(value)  # type: ignore[arg-type]
 
                 if not prepend:
                     self.comments.append(comment)
@@ -10198,10 +10198,14 @@ def func(name: str, *args, copy: bool = True, dialect: DialectType = None, **kwa
     constructor = dialect.parser_class.FUNCTIONS.get(name.upper())
     if constructor:
         if converted:
-            if "dialect" in constructor.__code__.co_varnames:
+            code = getattr(constructor, "__code__", None)
+            if code and "dialect" in code.co_varnames:
                 function = constructor(converted, dialect=dialect)
             else:
-                function = constructor(converted)
+                try:
+                    function = constructor(converted)
+                except TypeError:
+                    function = constructor(converted, dialect=dialect)
         elif constructor.__name__ == "from_arg_list":
             function = constructor.__self__(**kwargs)  # type: ignore
         else:

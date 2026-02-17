@@ -1236,7 +1236,9 @@ class Snowflake(Dialect):
 
             # Handle both syntaxes: DATE_PART(part, expr) and DATE_PART(part FROM expr)
             expression = (
-                self._match_set((TokenType.FROM, TokenType.COMMA)) and self._parse_bitwise()
+                self._parse_bitwise()
+                if self._match_set((TokenType.FROM, TokenType.COMMA))
+                else None
             )
             return self.expression(
                 exp.Extract, this=map_date_part(this, self.dialect), expression=expression
@@ -1382,7 +1384,9 @@ class Snowflake(Dialect):
                 like=like,
                 scope=scope,
                 scope_kind=scope_kind,
-                starts_with=self._match_text_seq("STARTS", "WITH") and self._parse_string(),
+                starts_with=self._parse_string()
+                if self._match_text_seq("STARTS", "WITH")
+                else None,
                 limit=self._parse_limit(),
                 from_=self._parse_string() if self._match(TokenType.FROM) else None,
                 privileges=self._match_text_seq("WITH", "PRIVILEGES")

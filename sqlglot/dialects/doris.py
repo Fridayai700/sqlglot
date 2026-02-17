@@ -138,10 +138,14 @@ class Doris(MySQL):
 
             self._match(TokenType.ON)
 
-            kind = self._match_texts(("MANUAL", "COMMIT", "SCHEDULE")) and self._prev.text.upper()
-            every = self._match_text_seq("EVERY") and self._parse_number()
+            kind = (
+                self._prev.text.upper()
+                if self._match_texts(("MANUAL", "COMMIT", "SCHEDULE"))
+                else None
+            )
+            every = self._parse_number() if self._match_text_seq("EVERY") else None
             unit = self._parse_var(any_token=True) if every else None
-            starts = self._match_text_seq("STARTS") and self._parse_string()
+            starts = self._parse_string() if self._match_text_seq("STARTS") else None
 
             return self.expression(
                 exp.RefreshTriggerProperty,

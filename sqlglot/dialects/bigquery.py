@@ -1061,9 +1061,11 @@ class BigQuery(Dialect):
 
             return self.expression(
                 exp.Export,
-                connection=self._match_text_seq("WITH", "CONNECTION") and self._parse_table_parts(),
+                connection=self._parse_table_parts()
+                if self._match_text_seq("WITH", "CONNECTION")
+                else None,
                 options=self._parse_properties(),
-                this=self._match_text_seq("AS") and self._parse_select(),
+                this=self._parse_select() if self._match_text_seq("AS") else None,
             )
 
         def _parse_column_ops(self, this: t.Optional[exp.Expression]) -> t.Optional[exp.Expression]:

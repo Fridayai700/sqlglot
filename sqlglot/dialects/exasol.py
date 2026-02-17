@@ -366,7 +366,7 @@ class Exasol(Dialect):
             **parser.Parser.CONSTRAINT_PARSERS,
             "COMMENT": lambda self: self.expression(
                 exp.CommentColumnConstraint,
-                this=self._match(TokenType.IS) and self._parse_string(),
+                this=self._parse_string() if self._match(TokenType.IS) else None,
             ),
         }
 

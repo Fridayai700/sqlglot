@@ -32,8 +32,8 @@ class RisingWave(Postgres):
             **Postgres.Parser.CONSTRAINT_PARSERS,
             "WATERMARK": lambda self: self.expression(
                 exp.WatermarkColumnConstraint,
-                this=self._match(TokenType.FOR) and self._parse_column(),
-                expression=self._match(TokenType.ALIAS) and self._parse_disjunction(),
+                this=self._parse_column() if self._match(TokenType.FOR) else None,
+                expression=self._parse_disjunction() if self._match(TokenType.ALIAS) else None,
             ),
         }
 

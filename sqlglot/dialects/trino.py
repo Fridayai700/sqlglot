@@ -67,7 +67,7 @@ class Trino(Presto):
             return self.expression(
                 exp.JSONExtract,
                 this=self._parse_bitwise(),
-                expression=self._match(TokenType.COMMA) and self._parse_bitwise(),
+                expression=self._parse_bitwise() if self._match(TokenType.COMMA) else None,
                 option=self._parse_var_from_options(self.JSON_QUERY_OPTIONS, raise_unmatched=False),
                 json_query=True,
                 quote=self._parse_json_query_quote(),

@@ -61,9 +61,9 @@ def qualify_tables(
     def _qualify(table: exp.Table) -> None:
         if isinstance(table.this, exp.Identifier):
             if db and not table.args.get("db"):
-                table.set("db", db.copy())
+                table.set("db", db.copy())  # type: ignore[union-attr]
             if catalog and not table.args.get("catalog") and table.args.get("db"):
-                table.set("catalog", catalog.copy())
+                table.set("catalog", catalog.copy())  # type: ignore[union-attr]
 
     if (db or catalog) and not isinstance(expression, exp.Query):
         with_ = expression.args.get("with_") or exp.With()

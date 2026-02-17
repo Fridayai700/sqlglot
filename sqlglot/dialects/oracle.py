@@ -212,7 +212,7 @@ class Oracle(Dialect):
             return self.expression(
                 expr_type,
                 null_handling=self._parse_on_handling("NULL", "NULL", "ABSENT"),
-                return_type=self._match_text_seq("RETURNING") and self._parse_type(),
+                return_type=self._parse_type() if self._match_text_seq("RETURNING") else None,
                 strict=self._match_text_seq("STRICT"),
                 **kwargs,
             )
@@ -248,7 +248,7 @@ class Oracle(Dialect):
             return self.expression(
                 exp.QueryOption,
                 this=kind,
-                expression=self._match(TokenType.CONSTRAINT) and self._parse_field(),
+                expression=self._parse_field() if self._match(TokenType.CONSTRAINT) else None,
             )
 
         def _parse_json_exists(self) -> exp.JSONExists:

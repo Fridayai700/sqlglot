@@ -215,7 +215,9 @@ class Teradata(Dialect):
                 exp.Update,
                 this=self._parse_table(alias_tokens=self.UPDATE_ALIAS_TOKENS),
                 from_=self._parse_from(joins=True),
-                expressions=self._match(TokenType.SET) and self._parse_csv(self._parse_equality),
+                expressions=self._parse_csv(self._parse_equality)
+                if self._match(TokenType.SET)
+                else None,
                 where=self._parse_where(),
             )
 
@@ -224,7 +226,7 @@ class Teradata(Dialect):
             self._match(TokenType.BETWEEN)
 
             expressions = self._parse_csv(self._parse_assignment)
-            each = self._match_text_seq("EACH") and self._parse_assignment()
+            each = self._parse_assignment() if self._match_text_seq("EACH") else None
 
             return self.expression(exp.RangeN, this=this, expressions=expressions, each=each)
 
