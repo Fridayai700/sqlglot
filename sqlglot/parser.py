@@ -15,7 +15,8 @@ from sqlglot.errors import (
     highlight_sql,
     merge_errors,
 )
-from sqlglot.helper import apply_index_offset, ensure_list, seq_get
+from sqlglot.expressions import apply_index_offset
+from sqlglot.helper import ensure_list, seq_get
 from sqlglot.time import format_time
 from sqlglot.tokens import Token, Tokenizer, TokenType
 from sqlglot.trie import TrieResult, in_trie, new_trie
