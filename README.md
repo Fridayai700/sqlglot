@@ -42,10 +42,12 @@ Contributions are very welcome in SQLGlot; read the [contribution guide](https:/
 From PyPI:
 
 ```bash
-pip3 install "sqlglot[rs]"
+# Pure python version
+pip3 install sqlglot
 
-# Without Rust tokenizer (slower):
-# pip3 install sqlglot
+# C extensions comiled with mypyc
+# prebuilt wheel if available for your platform, otherwise builds from source
+pip3 install "sqlglot[c]"
 ```
 
 Or with a local checkout:
@@ -521,10 +523,13 @@ make docs-serve
 ## Run Tests and Lint
 
 ```
-make style  # Only linter checks
-make unit   # Only unit tests (or unit-rs, to use the Rust tokenizer)
-make test   # Unit and integration tests (or test-rs, to use the Rust tokenizer)
-make check  # Full test suite & linter checks
+make style   # Only linter checks
+make unit    # Only unit tests (pure Python)
+make test    # Unit and integration tests (pure Python)
+make unitc   # Only unit tests (mypyc compiled)
+make testc   # Unit and integration tests (mypyc compiled)
+make check   # Full test suite & linter checks
+make clean   # Remove compiled C artifacts (.so files, build dirs)
 ```
 
 ## Deployment
@@ -532,26 +537,19 @@ make check  # Full test suite & linter checks
 To deploy a new SQLGlot version, follow these steps:
 
 1. Run `git pull` to make sure the local git repo is at the head of the main branch
-2. If the Rust tokenizer code changed since the last version release:
-   1. Bump the `version` attribute under the `package` header in `sqlglotrs/Cargo.toml`
-   2. Run `make install-dev`. This will update the `Cargo.lock` file
-   3. Commit the changes made to `Cargo.toml` and `Cargo.lock`
-3. Do a `git tag` operation to bump the SQLGlot version, e.g. `git tag v28.5.0`
-4. Run `git push && git push --tags` to deploy the new version
-
-> [!IMPORTANT]
-> If there are any breaking changes since the last version release, make sure to deploy either a minor or major version for both sqlglot and sqlglotrs. Refer to SQLGlot's [versioning scheme](#versioning) for more information.
+2. Do a `git tag` operation to bump the SQLGlot version, e.g. `git tag v28.5.0`
+3. Run `git push && git push --tags` to deploy the new version
 
 ## Benchmarks
 
-[Benchmarks](https://github.com/tobymao/sqlglot/blob/main/benchmarks/bench.py) run on Python 3.10.12 in seconds.
+[Benchmarks](https://github.com/tobymao/sqlglot/blob/main/benchmarks/parse.py) run on Python 3.13.11 in seconds.
 
-|           Query |         sqlglot |       sqlglotrs |        sqlfluff |         sqltree |        sqlparse |  moz_sql_parser |        sqloxide |
+|           Query |         sqlglot |      sqlglot[c] |        sqlfluff |         sqltree |        sqlparse |  moz_sql_parser |        sqloxide |
 | --------------- | --------------- | --------------- | --------------- | --------------- | --------------- | --------------- | --------------- |
-|            tpch |   0.00944 (1.0) | 0.00590 (0.625) | 0.32116 (33.98) | 0.00693 (0.734) | 0.02858 (3.025) | 0.03337 (3.532) | 0.00073 (0.077) |
-|           short |   0.00065 (1.0) | 0.00044 (0.687) | 0.03511 (53.82) | 0.00049 (0.759) | 0.00163 (2.506) | 0.00234 (3.601) | 0.00005 (0.073) |
-|            long |   0.00889 (1.0) | 0.00572 (0.643) | 0.36982 (41.56) | 0.00614 (0.690) | 0.02530 (2.844) | 0.02931 (3.294) | 0.00059 (0.066) |
-|           crazy |   0.02918 (1.0) | 0.01991 (0.682) | 1.88695 (64.66) | 0.02003 (0.686) | 7.46894 (255.9) | 0.64994 (22.27) | 0.00327 (0.112) |
+|            tpch |   0.00480 (1.0) | 0.00356 (0.742) | 0.27500 (57.29) | 0.00249 (0.519) | 0.01500 (3.125) | 0.03180 (6.625) | 0.00060 (0.124) |
+|           short |   0.00032 (1.0) | 0.00025 (0.787) | 0.04010 (125.7) | 0.00020 (0.613) | 0.00107 (3.339) | 0.00231 (7.241) | 0.00003 (0.105) |
+|            long |   0.00429 (1.0) | 0.00308 (0.718) | 0.31350 (73.08) | 0.00221 (0.515) | 0.01340 (3.123) | 0.02505 (5.839) | 0.00052 (0.121) |
+|           crazy |   0.01340 (1.0) | 0.00981 (0.732) | 1.45500 (108.6) | 0.00764 (0.570) |             N/A | 0.44800 (33.43) | 0.00323 (0.241) |
 
 ```
 make bench            # Run parsing benchmark

@@ -9,12 +9,21 @@ from sqlglot.errors import SchemaError
 from sqlglot.helper import dict_depth, first
 from sqlglot.trie import TrieResult, in_trie, new_trie
 
+try:
+    from mypy_extensions import trait
+except ImportError:
+
+    def trait(f: t.Any) -> t.Any:  # type: ignore[misc]
+        return f
+
+
 if t.TYPE_CHECKING:
     from sqlglot.dialects.dialect import DialectType
 
     ColumnMapping = t.Union[t.Dict, str, t.List]
 
 
+@trait
 class Schema(abc.ABC):
     """Abstract base class for database schemas"""
 

@@ -4,7 +4,14 @@ import sys
 import typing as t
 from collections import deque
 from copy import deepcopy
-from mypy_extensions import mypyc_attr
+
+try:
+    from mypy_extensions import mypyc_attr
+except ImportError:
+
+    def mypyc_attr(*attrs: str, **kwattrs: object) -> t.Callable[[t.Any], t.Any]:  # type: ignore[misc]
+        return lambda f: f
+
 
 from sqlglot.helper import to_bool
 

@@ -453,7 +453,17 @@ class TokenType(IntEnum):
 
 
 class Token:
-    __slots__ = ("token_type", "text", "line", "col", "start", "end", "comments")
+    # mypyc doesn't expose slots
+    _attrs: t.ClassVar[t.Tuple[str, ...]] = (
+        "token_type",
+        "text",
+        "line",
+        "col",
+        "start",
+        "end",
+        "comments",
+    )
+    __slots__ = _attrs
 
     @classmethod
     def number(cls, number: int) -> Token:
@@ -498,7 +508,7 @@ class Token:
             f"{k}: TokenType.{self.token_type.name}"
             if k == "token_type"
             else f"{k}: {getattr(self, k)}"
-            for k in self.__slots__
+            for k in self._attrs
         )
         return f"<Token {attributes}>"
 
